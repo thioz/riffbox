@@ -1,1 +1,46 @@
-# riffbox
+﻿# Riffbox
+
+A stereo VST3 guitar processor with a serial chain with independent parallel forks.
+
+## Release packages
+
+GitHub Actions combines the two tested builds into `Riffbox-<version>.zip`. Each folder contains its own changelog and complete plugin bundle. Install `windows/Riffbox.vst3` on Windows x64 or `mac/Riffbox.vst3` on Apple Silicon. Keep the two bundles separate.
+
+The combined ZIP is available in the Riffbox-Release workflow artifact. Publishing a GitHub Release triggers a build of its tag and attaches the ZIP after both builds pass. Local builds produce only the native platform package.
+
+## Apple Silicon build
+
+On an Apple Silicon Mac with Xcode, Git and CMake 3.24 or newer, run `bash build-mac.sh`. The script builds the arm64 VST3 for macOS 12 or later, runs the tests, checks the architecture and verifies the ad hoc signature. The ZIP is in `build/mac-arm64/packages`. Extract it and copy the complete Riffbox.vst3 bundle into `~/Library/Audio/Plug-Ins/VST3/`.
+
+GitHub Actions builds separate Apple Silicon and Windows packages. The Mac build has no Developer ID signature or notarization, so macOS may block downloaded copies.
+
+## Local Windows build
+
+Use Windows PowerShell from this directory.
+
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+
+After tests and packaging succeed, the script copies the selected build to `C:\Program Files\Common Files\VST3\Riffbox.vst3` and verifies the installed files. Close any DAW using Riffbox before building and run PowerShell as administrator if needed.
+
+The script locates Visual Studio 2022 using vswhere, uses its bundled CMake and builds x64 Release by default. Pass -Configuration Debug for a debug build. Prerequisites are Git for Windows, Visual Studio 2022 Build Tools with Desktop development with C++, Windows SDK and C++ CMake tools. First configure fetches JUCE 8.0.6 and NeuralAmpModelerCore v0.6.2 with Eigen. Build products and dependency checkouts stay in build/local.
+
+The script also builds RiffboxRoutingTest and runs CTest. It checks the parallel impulse response, channel isolation, gain staging, session round-trip and editor rendering. For a DAW scan, point the host at the VST3 directory below or copy the complete bundle to C:\Program Files\Common Files\VST3.
+
+    build\local\Riffbox_artefacts\Release\VST3\Riffbox.vst3
+
+## Routing and editing
+
+- Stereo is the default. Mono averages left and right before the chain. A single-channel host input feeds both sides at full level.
+- Oversampling defaults to Off. Select 2x, 4x or 8x to run the chain at a higher rate. NAM captures still run at their own rate. Higher settings use more CPU and switching resets effect tails. Both selectors are saved with the session.
+- Click an empty slot to open the effects drawer on the left. Click blank grid space or the panel's upper-right close button to dismiss the parameters.
+
+- Drag the lower-right corner to scale the editor from 75% to 200%.
+- Click a + to assign an effect. Drag an occupied slot to move it or swap with another block. Add column extends the grid. The chain runs left to right.
+- Click the fork before a slot to split it into two parallel blocks. The branches receive the same input and rejoin at 50/50 immediately after the column. Empty branches pass dry audio. Click the fork again to put the two blocks in series, upper first. Earlier multi-column splits stay connected until collapsed.
+- Cabinet IR is fully wet. Its high-pass defaults to 0 Hz (off) and its low-pass to 20 kHz. Double-click either cutoff knob to reset it. Drag its upper-left Level knob or use Level in the parameter panel. The range is mute at -60 dB through +18 dB, with 0 dB at unity. Old Mix settings retain the wet level and lose the dry contribution. A 0% mix loads bypassed.
+- Input and Output stay fixed. Select either for its gain knob. Select other blocks to edit, bypass, remove or load files in the bottom inspector. Resize the window or scroll the inspector to reach hidden controls.
+- NAM accepts pedal, amplifier and full-rig .nam captures. A2 captures with selectable sizes expose Lite and Full beside Load file. Full is the default. Fixed-size models keep their native size. The selected mode is saved per block. Rate conversion is automatic. Gain feeds the model and Bass, Mid and Treble shape its output. Double-click an occupied block to toggle bypass. The fixed meters show peak dBFS across both channels. Cabinet accepts mono or stereo WAV, AIFF or FLAC impulses up to one million frames. Sessions store absolute file paths. Missing or incompatible files pass audio through and show a warning when selected.
+
+## Limits
+
+Editor controls have no DAW automation. Spring and shimmer use short reflections and octave layering respectively. Pitch uses overlapping delay taps. Edits may click or reset tails. Start monitoring at low volume. Review JUCE licensing and capture redistribution rights before distribution.

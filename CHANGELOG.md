@@ -1,0 +1,53 @@
+﻿# Riffbox changelog
+
+## 0.2.1
+
+- Added 12 dB/octave high-pass and low-pass filters to Cabinet IR, initially off and 20 kHz respectively.
+- Reduced occupied blocks to 105% of the empty outline size and switched routing and I/O to light grey.
+- Smoothed text rendering and made newly loaded NAM captures start in Full mode.
+
+## 0.2.0
+
+- Added independent parallel forks to a single-row chain and preserved earlier multi-column routing on import.
+- Replaced Cabinet IR mix with output level and linked the inspector to an on-block level knob.
+- Embedded Montserrat, moved the gate to Utility and added a straight divider above the parameter panel.
+
+## 0.1.6
+
+- Updated NAM Core for A2 models and added Lite and Full selection for compatible captures.
+- Added the version beside the name, smaller blocks and scalable controls.
+
+## 0.1.5
+
+- Added white empty outlines, colour-coded effect outlines and edge lighting.
+- Centred block icons, removed grid labels and added a speaker for output.
+- Combined the top controls into one row with two ten-segment peak meters.
+
+## 0.1.4
+
+- Added an Apple Silicon VST3 build and release package alongside Windows x64.
+- Empty slots glow on hover. Active blocks keep their effect colour glow until bypassed.
+
+## 0.1.3
+
+- Added stereo and mono input selection and Off, 2x, 4x and 8x oversampling with host latency reporting.
+- Added a dark theme, Segoe UI typography, a left effects drawer and a dismissible parameter panel.
+
+## 0.1.2
+
+- Fixed NAM model registration and added sample rate conversion, input gain and three-band EQ.
+- Added overdrive level, fixed input and output peak meters and double-click bypass.
+
+## 0.1.1
+
+- Organized the block picker by category and added individual block icons. Time based effects also links to Delay and Reverb.
+- Added flanger, tremolo, solid state and 1176-style compression, single-band parametric and ten-band graphic EQ.
+- Added Tube Screamer, Klon and TS9-inspired drives, slapback and tape delays, and plate and room reverbs.
+- Preserved existing session IDs, ping pong and phaser. New EQ parameters are saved with the session.
+- Local and CI builds now test and package the VST3 and changelog in a timestamped versioned ZIP.
+
+Named gear effects are algorithmic approximations. The plugin does not include third-party captures or impulse responses.
+
+## 0.1.0
+
+- Initial Windows VST3 with serial and parallel routing, fixed input and output gain, NAM captures, IR cabinets, gate, pitch, modulation, delays and reverb.
