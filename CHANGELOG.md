@@ -1,5 +1,11 @@
 ﻿# Riffbox changelog
 
+## 1.4.0
+
+- Double-click a neighboring NAM or impulse response in the inspector to audition it with the current block settings.
+- Added Mix to all delays alongside Time and Feedback. Existing sessions retain their original delay balance.
+- Corrected dry signal leakage when starting a fully wet reverb.
+
 ## 1.3.0
 
 - Stabilized Cabinet IR output level across oversampling settings.

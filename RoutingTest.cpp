@@ -1,5 +1,10 @@
-﻿#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_processors/juce_audio_processors.h>
 #include <iostream>
+
+static int failure(int code,int line) {
+    std::cerr << "RoutingTest.cpp:" << line << " failed check " << code << std::endl;
+    return code;
+}
 
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
@@ -33,11 +38,11 @@ int main() {
             * (i==0 ? 1.f : (i==480 || i==720 ? .19f : 0.f));
         if (!(std::abs(buffer.getSample(0,i)-expected)<1.e-5f) || buffer.getSample(1,i)!=0) {
             std::cerr << "Unexpected signal at sample " << i << " got " << buffer.getSample(0,i) << " expected " << expected << std::endl;
-            return 1;
+            return failure(1, __LINE__);
         }
     }
     std::unique_ptr<juce::AudioProcessorEditor> editor(processor->createEditor());
-    if (!editor || editor->createComponentSnapshot(editor->getLocalBounds()).isNull()) return 2;
+    if (!editor || editor->createComponentSnapshot(editor->getLocalBounds()).isNull()) return failure(2, __LINE__);
     auto clickGrid=[&](int x,int y,int clicks=1) {
         auto* target=editor->getComponentAt(x,y);
         if (!target) return;
@@ -64,44 +69,52 @@ int main() {
     juce::Thread::sleep(60);
     juce::Timer::callPendingTimersSynchronously();
     editor->setSize(740,480);
-    if (!snapshot("compact")) return 18;
+    if (!snapshot("compact")) return failure(18, __LINE__);
     editor->setSize(1100,620);
     auto halo=[&](int x,int y) {
-        return editor->createComponentSnapshot(editor->getLocalBounds()).getPixelAt(x,y);
+        // Average the glow outside the top edge across several raster rows.
+        auto image=editor->createComponentSnapshot(editor->getLocalBounds());
+        int light=0;
+        for (int dy=-4;dy<=0;++dy)
+            for (int dx=-10;dx<=10;++dx) {
+                auto pixel=image.getPixelAt(x+dx,y+dy);
+                light+=pixel.getRed()+pixel.getGreen()+pixel.getBlue();
+            }
+        return light;
     };
     auto idle=halo(179,175);
     clickGrid(179,200,0);
-    if (halo(179,175)==idle || !snapshot("glow")) return 14;
+    if (halo(179,175)<=idle || !snapshot("glow")) return failure(14, __LINE__);
     clickGrid(285,140,0);
-    if (halo(179,175)!=idle) return 15;
+    if (halo(179,175)!=idle) return failure(15, __LINE__);
     auto active=halo(285,114);
     clickGrid(285,140,2);
-    if (halo(285,114)==active) return 16;
+    if (halo(285,114)>=active) return failure(16, __LINE__);
     clickGrid(285,140,2);
-    if (halo(285,114)!=active) return 17;
+    if (halo(285,114)!=active) return failure(17, __LINE__);
     clickGrid(179,200);
     auto* header=dynamic_cast<juce::TextButton*>(editor->getComponentAt(95,133));
     auto* drive=dynamic_cast<juce::TextButton*>(editor->getComponentAt(95,165));
-    if (!header || !drive || drive->getButtonText()!="DRIVE" || header->getToggleState()) return 37;
+    if (!header || !drive || drive->getButtonText()!="DRIVE" || header->getToggleState()) return failure(37, __LINE__);
     header->setToggleState(true,juce::sendNotificationSync);
     auto* choice=dynamic_cast<juce::TextButton*>(editor->getComponentAt(95,165));
-    if (!snapshot("drawer") || !choice || choice->getButtonText()!="NAM") return 9;
+    if (!snapshot("drawer") || !choice || choice->getButtonText()!="NAM") return failure(9, __LINE__);
     header->setToggleState(false,juce::sendNotificationSync);
-    if (choice->isVisible() || editor->getComponentAt(95,165)!=drive) return 38;
+    if (choice->isVisible() || editor->getComponentAt(95,165)!=drive) return failure(38, __LINE__);
     header->setToggleState(true,juce::sendNotificationSync);
     choice->onClick();
     auto* close=dynamic_cast<juce::TextButton*>(editor->getComponentAt(1056,368));
-    if (!close || !snapshot("amp")) return 10;
+    if (!close || !snapshot("amp")) return failure(10, __LINE__);
     close->onClick();
-    if (close->isVisible()) return 11;
+    if (close->isVisible()) return failure(11, __LINE__);
     clickGrid(179,200);
-    if (!close->isVisible()) return 12;
+    if (!close->isVisible()) return failure(12, __LINE__);
     clickGrid(179,258);
-    if (close->isVisible()) return 13;
+    if (close->isVisible()) return failure(13, __LINE__);
     clickGrid(204,175);
     processor->getStateInformation(data);
     auto removed=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
-    if (!removed || removed->getNumChildElements()!=4) return 39;
+    if (!removed || removed->getNumChildElements()!=4) return failure(39, __LINE__);
     editor.reset();
 
     // A mono 16-bit WAV with its only nonzero tap at sample 8.
@@ -128,20 +141,20 @@ int main() {
         return buffer.getSample(0,8);
     };
     float unity=irPeak();
-    if (!(unity>0)) return 24;
+    if (!(unity>0)) return failure(24, __LINE__);
     editor.reset(processor->createEditor());
     editor->setVisible(true);
     clickGrid(179,200);
     auto* overlay=dynamic_cast<juce::Slider*>(editor->getComponentAt(160,182));
     auto* level=dynamic_cast<juce::Slider*>(editor->getComponentAt(530,480));
-    if (!overlay || !level) return 25;
+    if (!overlay || !level) return failure(25, __LINE__);
     auto* hp=dynamic_cast<juce::Slider*>(editor->getComponentAt(670,480));
     auto* lp=dynamic_cast<juce::Slider*>(editor->getComponentAt(810,480));
-    if (!hp || !lp || hp->getValue()!=0 || lp->getValue()!=20000) return 34;
+    if (!hp || !lp || hp->getValue()!=0 || lp->getValue()!=20000) return failure(34, __LINE__);
     overlay->setValue(-6,juce::sendNotificationSync);
-    if (level->getValue()!=-6 || std::abs(irPeak()/unity-juce::Decibels::decibelsToGain(-6.f))>.001f) return 26;
+    if (level->getValue()!=-6 || std::abs(irPeak()/unity-juce::Decibels::decibelsToGain(-6.f))>.001f) return failure(26, __LINE__);
     level->setValue(-60,juce::sendNotificationSync);
-    if (overlay->getValue()!=-60 || irPeak()!=0) return 27;
+    if (overlay->getValue()!=-60 || irPeak()!=0) return failure(27, __LINE__);
     level->setValue(0,juce::sendNotificationSync);
     auto toneLevel=[&](float hz) {
         for (int j=0;j<3;++j) {
@@ -155,26 +168,26 @@ int main() {
     float bass=toneLevel(100), treble=toneLevel(10000);
     hp->setValue(1000,juce::sendNotificationSync);
     lp->setValue(2000,juce::sendNotificationSync);
-    if (!(toneLevel(100)<bass*.03f && toneLevel(10000)<treble*.06f && toneLevel(1500)>bass*.5f)) return 35;
+    if (!(toneLevel(100)<bass*.03f && toneLevel(10000)<treble*.06f && toneLevel(1500)>bass*.5f)) return failure(35, __LINE__);
     processor->getStateInformation(data);
     auto filtered=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
     auto* cab=filtered->getChildElement(1);
-    if (cab->getIntAttribute("highPass")!=1000 || cab->getIntAttribute("lowPass")!=2000) return 36;
+    if (cab->getIntAttribute("highPass")!=1000 || cab->getIntAttribute("lowPass")!=2000) return failure(36, __LINE__);
     hp->setValue(0,juce::sendNotificationSync);
     lp->setValue(20000,juce::sendNotificationSync);
     clickGrid(126,200);
     clickGrid(338,200);
     clickGrid(179,140);
-    if (!snapshot("fork")) return 28;
+    if (!snapshot("fork")) return failure(28, __LINE__);
     processor->getStateInformation(data);
     auto forks=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
-    if (forks->getStringAttribute("layout")!="fsfs") return 29;
+    if (forks->getStringAttribute("layout")!="fsfs") return failure(29, __LINE__);
     editor.reset();
     processor->setStateInformation(data.getData(),int(data.getSize()));
     buffer.clear();
     buffer.setSample(0,0,1);
     processor->processBlock(buffer,midi);
-    if (std::abs(buffer.getSample(0,0)-.5f)>.001f || std::abs(buffer.getSample(0,8)-unity*.5f)>.001f) return 30;
+    if (std::abs(buffer.getSample(0,0)-.5f)>.001f || std::abs(buffer.getSample(0,8)-unity*.5f)>.001f) return failure(30, __LINE__);
     float reference=0;
     for (int power=0;power<=3;++power) {
         state.setAttribute("stages",power);
@@ -184,7 +197,7 @@ int main() {
         if (!power) reference=rms;
         if (!(reference>0 && std::abs(rms/reference-1)<.01f)) {
             std::cerr << "Cabinet RMS at " << (1<<power) << "x: " << rms << " vs " << reference << std::endl;
-            return 40;
+            return failure(40, __LINE__);
         }
     }
     state.setAttribute("stages",0);
@@ -193,16 +206,16 @@ int main() {
     state.getChildElement(1)->setAttribute("file",impulse.getFile().getFullPathName());
     juce::AudioProcessor::copyXmlToBinary(state,data);
     processor->setStateInformation(data.getData(),int(data.getSize()));
-    if (std::abs(irPeak()/unity-.5f*(1+juce::Decibels::decibelsToGain(-6.f)))>.001f) return 31;
+    if (std::abs(irPeak()/unity-.5f*(1+juce::Decibels::decibelsToGain(-6.f)))>.001f) return failure(31, __LINE__);
     editor.reset(processor->createEditor());
     editor->setVisible(true);
     clickGrid(179,260);
-    if (!snapshot("blend")) return 32;
+    if (!snapshot("blend")) return failure(32, __LINE__);
     clickGrid(126,200);
     processor->getStateInformation(data);
     auto serial=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
     if (serial->getStringAttribute("layout")!="sssss" || serial->getNumChildElements()!=4
-        || serial->getChildElement(2)->getIntAttribute("slot")!=3) return 33;
+        || serial->getChildElement(2)->getIntAttribute("slot")!=3) return failure(33, __LINE__);
     editor.reset();
     state.removeAttribute("layout");
 
@@ -224,7 +237,7 @@ int main() {
         auto* node=saved ? saved->getChildElement(1) : nullptr;
         if (!node || node->getIntAttribute("kind")!=kind
             || (kind==17 && node->getDoubleAttribute("q")!=2.5)
-            || (kind==18 && node->getDoubleAttribute("band5")!=6)) return 3;
+            || (kind==18 && node->getDoubleAttribute("band5")!=6)) return failure(3, __LINE__);
         processor->setStateInformation(data.getData(),int(data.getSize()));
         double difference=0;
         for (int n=0;n<32;++n) {
@@ -235,13 +248,13 @@ int main() {
             processor->processBlock(buffer,midi);
             for (int i=0;i<1024;++i) {
                 for (int c=0;c<2;++c)
-                    if (!std::isfinite(buffer.getSample(c,i))) return 4;
+                    if (!std::isfinite(buffer.getSample(c,i))) return failure(4, __LINE__);
                 difference+=std::abs(buffer.getSample(0,i)-dry.getSample(0,i));
             }
         }
         if (difference<.01) {
             std::cerr << "Unchanged audio for block " << kind << std::endl;
-            return 5;
+            return failure(5, __LINE__);
         }
     }
     for (auto file : {"lstm.nam","wavenet.nam","A2.nam"}) {
@@ -261,7 +274,7 @@ int main() {
                 delta+=std::abs(buffer.getSample(0,i)-dry.getSample(0,i));
             if (!(delta>.01f && std::isfinite(delta) && buffer.getMagnitude(0,0,1024)>0)) {
                 std::cerr << "NAM processing failed for " << file << " at " << rate << std::endl;
-                return 6;
+                return failure(6, __LINE__);
             }
         }
     }
@@ -274,7 +287,7 @@ int main() {
     auto* component=editor->getComponentAt(292,522);
     auto* selector=dynamic_cast<juce::ComboBox*>(component);
     if (!selector && component) selector=component->findParentComponentOfClass<juce::ComboBox>();
-    if (!selector || selector->getText()!="Full") return 19;
+    if (!selector || selector->getText()!="Full") return failure(19, __LINE__);
     auto renderCapture=[&] {
         juce::AudioBuffer<float> audio(2,1024);
         audio.clear();
@@ -286,19 +299,19 @@ int main() {
     selector->setSelectedId(1,juce::sendNotificationSync);
     auto lite=renderCapture();
     editor->setSize(1375,775);
-    if (!snapshot("a2")) return 20;
+    if (!snapshot("a2")) return failure(20, __LINE__);
     editor.reset();
     processor->getStateInformation(data);
     auto preset=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
-    if (!preset || !preset->getChildElement(1)->getBoolAttribute("lite")) return 21;
+    if (!preset || !preset->getChildElement(1)->getBoolAttribute("lite")) return failure(21, __LINE__);
     processor->setStateInformation(data.getData(),int(data.getSize()));
     auto restored=renderCapture();
     float difference=0;
     for (int i=0;i<1024;++i) {
         difference+=std::abs(full.getSample(0,i)-lite.getSample(0,i));
-        if (!(std::abs(restored.getSample(0,i)-lite.getSample(0,i))<1.e-5f)) return 22;
+        if (!(std::abs(restored.getSample(0,i)-lite.getSample(0,i))<1.e-5f)) return failure(22, __LINE__);
     }
-    if (!(difference>.001f && lite.getMagnitude(0,0,1024)>0)) return 23;
+    if (!(difference>.001f && lite.getMagnitude(0,0,1024)>0)) return failure(23, __LINE__);
     state.setAttribute("mono",1);
     for (int power=0;power<=3;++power) {
         state.setAttribute("stages",power);
@@ -307,14 +320,77 @@ int main() {
         processor->getStateInformation(data);
         auto saved=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
         if (!saved || !saved->getBoolAttribute("mono") || saved->getIntAttribute("stages",-1)!=power
-            || (processor->getLatencySamples()>0)!=(power>0)) return 7;
+            || (processor->getLatencySamples()>0)!=(power>0)) return failure(7, __LINE__);
         buffer.clear();
         for (int i=0;i<1024;++i) buffer.setSample(1,i,.5f);
         processor->processBlock(buffer,midi);
         for (int i=900;i<1024;++i)
             for (int c=0;c<2;++c)
-                if (!(std::abs(buffer.getSample(c,i)-.25f)<.001f)) return 8;
+                if (!(std::abs(buffer.getSample(c,i)-.25f)<.001f)) return failure(8, __LINE__);
     }
+    state.setAttribute("mono",0);
+    state.setAttribute("stages",0);
+    state.setAttribute("layout","ssss");
+    auto restore=[&] {
+        juce::AudioProcessor::copyXmlToBinary(state,data);
+        processor->setStateInformation(data.getData(),int(data.getSize()));
+    };
+    for (int kind : {2,3,22,23,4,5,6,24,25}) {
+        bool delay=kind==2 || kind==3 || kind==22 || kind==23;
+        for (int mix : {0,100}) {
+            state.deleteAllChildElements();
+            insert(1,kind,delay ? 50 : mix);
+            if (delay) state.getFirstChildElement()->setAttribute("mix",mix);
+            restore();
+            processor->getStateInformation(data);
+            auto saved=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
+            if (saved->getChildElement(1)->getIntAttribute(delay ? "mix" : "value",-1)!=mix)
+                return failure(41,__LINE__);
+            processor->setStateInformation(data.getData(),int(data.getSize()));
+            float tail=0;
+            for (int chunk=0;chunk<6;++chunk) {
+                buffer.clear();
+                if (!chunk) buffer.setSample(0,0,1);
+                processor->processBlock(buffer,midi);
+                if (!chunk) {
+                    if (std::abs(buffer.getSample(0,0)-(mix ? 0.f : 1.f))>.0001f) return failure(42,__LINE__);
+                    buffer.setSample(0,0,0);
+                }
+                if (kind==2 && mix && chunk==2 && buffer.getSample(0,352)!=1) return failure(43,__LINE__);
+                tail+=buffer.getMagnitude(0,1024);
+            }
+            if (mix ? !(tail>.0001f) : tail!=0) return failure(44,__LINE__);
+        }
+    }
+    juce::TemporaryFile folder;
+    auto dir=folder.getFile();
+    if (dir.createDirectory().failed()) return failure(45,__LINE__);
+    for (auto name : {"a.wav","b.wav","a.nam","b.nam"}) {
+        auto source=juce::String(name).endsWith(".wav") ? impulse.getFile()
+            : juce::File(juce::String(NAM_EXAMPLES)+(name[0]=='a' ? "lstm.nam" : "wavenet.nam"));
+        if (!source.copyFileTo(dir.getChildFile(name))) return failure(46,__LINE__);
+    }
+    for (int kind : {1,11}) {
+        state.deleteAllChildElements();
+        insert(1,kind,-3);
+        auto path=[&](juce::String base) { return dir.getChildFile(base+(kind==1 ? ".nam" : ".wav")).getFullPathName(); };
+        state.getFirstChildElement()->setAttribute("file",path("a"));
+        restore();
+        editor.reset(processor->createEditor());
+        editor->setVisible(true);
+        clickGrid(179,200);
+        auto* row=editor->getComponentAt(280,425);
+        auto* list=row ? row->findParentComponentOfClass<juce::ListBox>() : nullptr;
+        if (!list || list->getListBoxModel()->getNumRows()!=2) return failure(47,__LINE__);
+        clickGrid(280,425,2);
+        processor->getStateInformation(data);
+        auto saved=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
+        auto* block=saved->getChildElement(1);
+        if (block->getStringAttribute("file")!=path("b") || block->getDoubleAttribute("value")!=-3
+            || list->getSelectedRow()!=1 || !snapshot(kind==1 ? "models" : "impulses")) return failure(48,__LINE__);
+        editor.reset();
+    }
+    for (auto name : {"a.wav","b.wav","a.nam","b.nam"}) dir.getChildFile(name).deleteFile();
     processor->releaseResources();
     std::cout << "Parallel delays, gain, stereo isolation, session restore and editor rendering passed.\n";
 }

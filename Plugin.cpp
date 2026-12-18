@@ -20,7 +20,7 @@ struct Block {
     static void runModel(nam::DSP& model,float* in,float* out,int n) {
         model.process(&in,&out,n);
     }
-    std::atomic<float> value, extra;
+    std::atomic<float> value, extra, delayMix{38};
     std::atomic<bool> bypass{false};
     std::unique_ptr<nam::DSP> models[2];
     bool drive() const { return k==Klon || k==Screamer || k==TS9; }
@@ -99,8 +99,6 @@ struct Block {
         }
         if (k==Phaser) phaser.prepare(spec);
         if (isVerb()) {
-            verb.setSampleRate(sr);
-            verb.reset();
             Reverb::Parameters p;
             p.roomSize = extra.load()*.01f;
             p.width = k==Room ? .55f : 1.f;
@@ -108,6 +106,9 @@ struct Block {
             p.dryLevel = 0;
             p.wetLevel = .33f;
             verb.setParameters(p);
+            // Initialise JUCE's gain smoothers at the wet-only targets.
+            verb.setSampleRate(sr);
+            verb.reset();
         }
         if (k!=Amp && k!=Cab) return;
         if (!File::isAbsolutePath(path) || !File(path).existsAsFile()) {
@@ -262,6 +263,9 @@ struct Block {
             default: break;
         }
         if (k==Pitch && v==0) return;
+        const float echoGain=delayMix.load()*.01f;
+        // Keep the original unity dry path at 38%, then fade to wet only.
+        const float dryGain=jmin(1.f,(1.f-echoGain)/.62f);
         double step=(1-std::exp2(k==Pitch ? v/12.0 : 1.0))/(.055*rate);
         for (int i=0;i<n;++i) {
             if (isDelay()) {
@@ -282,8 +286,8 @@ struct Block {
                 }
                 ring.setSample(0,head,k==Ping ? .5f*(l[i]+r[i])+amount*.01f*b : l[i] + amount*.01f*a);
                 ring.setSample(1,head,k==Ping ? amount*.01f*a : r[i] + amount*.01f*b);
-                l[i]+=.38f*a;
-                r[i]+=.38f*b;
+                l[i]=dryGain*l[i]+echoGain*a;
+                r[i]=dryGain*r[i]+echoGain*b;
             } else {
                 for (int c=0;c<2;++c) {
                     auto& x=audio.getChannelPointer(c)[i];
@@ -391,6 +395,7 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
             b->copyCutoffs(*old);
             b->value=old->value.load();
             b->extra=old->extra.load();
+            b->delayMix=old->delayMix.load();
             b->q=old->q.load();
             b->bypass=old->bypass.load();
             for (int j=0;j<10;++j) b->bands[j]=old->bands[j].load();
@@ -474,6 +479,7 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
             if (b->k==Graphic || b->k==Amp || b->drive())
                 for (int j=0;j<10;++j) x->setAttribute("band"+String(j),double(b->bands[j].load()));
             x->setAttribute("extra",double(b->extra.load()));
+            if (b->isDelay()) x->setAttribute("mix",double(b->delayMix.load()));
             x->setAttribute("off",int(b->bypass.load()));
             x->setAttribute("file",b->path);
             if (b->k==Amp) x->setAttribute("lite",int(b->lite));
@@ -518,6 +524,7 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
                 for (int j=0;j<10;++j) b->bands[j]=jlimit(b->drive() ? -60.f : -18.f,18.f,float(x->getDoubleAttribute("band"+String(j))));
             b->extra=jlimit(effects[k].min2,effects[k].max2,
                             float(x->getDoubleAttribute("extra",effects[k].start)));
+            if (b->isDelay()) b->delayMix=jlimit(0.f,100.f,float(x->getDoubleAttribute("mix",38)));
             b->bypass=x->getBoolAttribute("off");
             if (oldLayout && k==Cab) {
                 float wet=jlimit(0.f,1.f,float(x->getDoubleAttribute("value",100))*.01f);

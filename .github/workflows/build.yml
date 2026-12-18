@@ -1,4 +1,4 @@
-﻿name: Riffbox VST3
+name: Riffbox VST3
 on:
   push:
   pull_request:
@@ -33,37 +33,34 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  package:
-    needs: [windows, macos]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: Riffbox-*
-          path: build/packages
-          merge-multiple: true
-      - run: cmake -P CombineRelease.cmake
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Riffbox-Release
-          path: build/release/*.zip
-          compression-level: 0
-          if-no-files-found: error
-
   attach:
-    if: github.event_name == 'release'
-    needs: package
+    needs: [windows, macos]
+    if: github.event_name == 'release' && !cancelled()
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Windows-x64
+            result: ${{ needs.windows.result }}
+          - platform: macOS-arm64
+            result: ${{ needs.macos.result }}
     steps:
       - uses: actions/download-artifact@v4
+        if: matrix.result == 'success'
         with:
-          name: Riffbox-Release
-      - run: gh release upload "$TAG" Riffbox-*.zip --repo "$GITHUB_REPOSITORY" --clobber
+          name: Riffbox-${{ matrix.platform }}
+      - name: Attach tested platform ZIP
+        if: matrix.result == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-
-
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          files=(Riffbox-*-"$PLATFORM"-Release-*.zip)
+          [[ ${#files[@]} == 1 && -s "${files[0]}" ]] || exit 1
+          asset="${files[0]%-Release-*}.zip"
+          mv "${files[0]}" "$asset"
+          gh release upload "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --clobber

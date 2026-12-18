@@ -1,4 +1,4 @@
-﻿struct Editor : Component, ChangeListener, private Timer {
+﻿struct Editor : Component, ChangeListener, private Timer, private ListBoxModel {
     Typeface::Ptr montserrat=Typeface::createSystemTypefaceFor(
         RiffboxFonts::MontserratRegular_ttf,RiffboxFonts::MontserratRegular_ttfSize);
     Font uiFont(float height) const { return Font(FontOptions(montserrat).withHeight(height)); }
@@ -134,7 +134,10 @@
     Viewport routing, inspector;
     TextButton remove{"Remove"}, load{"Load file"}, extend{"Add column"};
     ToggleButton off{"Bypass"};
-    Slider control, secondary, eq[10], cutoff[2];
+    Slider control, secondary, mix, eq[10], cutoff[2];
+    Label mixUnit;
+    Array<File> siblings;
+    ListBox files{"Audition files"};
     Label cutoffNames[2];
     Label eqLabels[10];
     Label title, unit, status, secondaryUnit;
@@ -209,6 +212,11 @@
         status.setBounds(28,58,410,48);
         load.setBounds(32,118,185,36);
         panel.addChildComponent(modelSize);
+        panel.addChildComponent(files);
+        files.setModel(this);
+        files.setBounds(216,8,214,106);
+        files.setRowHeight(21);
+        files.setColour(ListBox::backgroundColourId,Colour(0xff101218));
         modelSize.setBounds(232,118,110,36);
         modelSize.addItemList({"Lite","Full"},1);
         modelSize.onChange=[this] {
@@ -226,6 +234,17 @@
         secondary.setTextBoxStyle(Slider::TextBoxBelow,false,90,24);
         secondary.setColour(Slider::rotarySliderFillColourId,mint);
         secondary.onValueChange=[this]{ rows[index]->extra=float(secondary.getValue()); };
+        panel.addChildComponent(mix);
+        panel.addChildComponent(mixUnit);
+        mixUnit.setText("Mix %",dontSendNotification);
+        mixUnit.setBounds(740,16,140,28);
+        mix.setBounds(720,44,140,142);
+        mix.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
+        mix.setTextBoxStyle(Slider::TextBoxBelow,false,90,24);
+        mix.setColour(Slider::rotarySliderFillColourId,mint);
+        mix.setRange(0,100,.01);
+        mix.setDoubleClickReturnValue(true,38);
+        mix.onValueChange=[this]{ rows[index]->delayMix=float(mix.getValue()); };
         for (int j=0;j<10;++j) {
             panel.addChildComponent(eq[j]);
             panel.addChildComponent(eqLabels[j]);
@@ -284,7 +303,7 @@
         startTimerHz(30);
         refresh(0);
     }
-    ~Editor() override { stopTimer(); p.removeChangeListener(this); setLookAndFeel(nullptr); }
+    ~Editor() override { stopTimer(); files.setModel(nullptr); p.removeChangeListener(this); setLookAndFeel(nullptr); }
     void dismiss() {
         inspecting=false;
         slot=-1;
@@ -358,6 +377,10 @@
         title.setText(effects[k].name,dontSendNotification);
         unit.setText(effects[k].unit,dontSendNotification);
         load.setVisible(k==Amp || k==Cab);
+        updateFiles(*b);
+        mix.setVisible(b->isDelay());
+        mixUnit.setVisible(b->isDelay());
+        mix.setValue(b->delayMix.load(),dontSendNotification);
         for (int j=0;j<2;++j) {
             cutoffNames[j].setVisible(k==Cab);
             cutoff[j].setVisible(k==Cab);
@@ -370,7 +393,8 @@
                                : File(b->path).getFileName()),dontSendNotification);
         resized();
         control.setVisible(k!=Graphic);
-        status.setBounds(28,58,k==Graphic ? 260 : 400,48);
+        title.setSize(files.isVisible() ? 184 : 330,42);
+        status.setBounds(28,58,files.isVisible() ? 184 : k==Graphic ? 260 : 400,48);
         for (int j=0;j<10;++j) {
             bool graphic=k==Graphic;
             bool visible=graphic || ((k==Parametric || b->drive()) && j==0) || (k==Amp && j<3);
@@ -484,9 +508,39 @@
             repaint();
         }
     }
+    static String filePattern(int kind) {
+        return kind==Amp ? "*.nam" : "*.wav;*.aif;*.aiff;*.flac";
+    }
+    int getNumRows() override { return siblings.size(); }
+    void paintListBoxItem(int row,Graphics& g,int width,int height,bool selected) override {
+        if (!isPositiveAndBelow(row,siblings.size())) return;
+        if (selected) g.fillAll(Colour(0xff25343b));
+        g.setColour(siblings[row].getFullPathName()==rows[index]->path ? mint : Colours::white);
+        g.setFont(uiFont(14.f));
+        g.drawText(siblings[row].getFileName(),6,0,width-12,height,Justification::centredLeft);
+    }
+    void listBoxItemDoubleClicked(int row,const MouseEvent&) override {
+        if (!isPositiveAndBelow(row,siblings.size())) return;
+        auto path=siblings[row].getFullPathName();
+        auto old=rows[index];
+        if (path!=old->path || old->error.isNotEmpty()) replaceCapture(old,path,false);
+    }
+    void updateFiles(const Block& block) {
+        bool show=inspecting && (block.k==Amp || block.k==Cab) && File::isAbsolutePath(block.path);
+        files.setVisible(show);
+        if (!show) return;
+        File current(block.path);
+        siblings=current.getParentDirectory().findChildFiles(File::findFiles,false,filePattern(block.k));
+        siblings.sort();
+        files.updateContent();
+        int row=siblings.indexOf(current);
+        files.selectRow(row);
+        if (row>=0) files.scrollToEnsureRowIsOnscreen(row);
+        files.repaint();
+    }
     void choose() {
         auto old=rows[index];
-        chooser=std::make_unique<FileChooser>("Load capture or impulse",File{},old->k==Amp ? "*.nam" : "*.wav;*.aif;*.aiff;*.flac");
+        chooser=std::make_unique<FileChooser>("Load capture or impulse",File{},filePattern(old->k));
         chooser->launchAsync(FileBrowserComponent::openMode|FileBrowserComponent::canSelectFiles,
             [safe=Component::SafePointer<Editor>(this),old](const FileChooser& fc) {
                 auto file=fc.getResult();
