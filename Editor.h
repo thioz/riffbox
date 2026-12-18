@@ -181,10 +181,30 @@
     } modelSize;
     Component panel, library;
     Viewport drawer;
+    struct MenuButton : TextButton {
+        MenuButton() : TextButton("Component library") {}
+        void paintButton(Graphics& g,bool over,bool down) override {
+            buttonFace(g,getLocalBounds().toFloat(),6,over,down);
+            g.setColour(over ? findColour(ToggleButton::tickColourId) : Colours::white);
+            for (int y : {9,14,19}) g.fillRect(9,y,16,2);
+        }
+    } menu;
+    int ghostKind=-1, dropSlot=-1;
+    Point<int> ghostPosition;
     struct LibraryButton : TextButton {
         Editor& owner;
-        int kind;
-        LibraryButton(Editor& e,String name,int k=-1) : TextButton(name),owner(e),kind(k) {}
+        int kind, effect;
+        LibraryButton(Editor& e,String name,int k,int item=-1) : TextButton(name),owner(e),kind(k),effect(item) {}
+        void mouseDrag(const MouseEvent& e) override {
+            TextButton::mouseDrag(e);
+            if (effect>=0 && e.mouseWasDraggedSinceMouseDown())
+                owner.dragEffect(effect,e.getEventRelativeTo(&owner).getPosition());
+        }
+        void mouseUp(const MouseEvent& e) override {
+            TextButton::mouseUp(e);
+            if (effect>=0 && owner.ghostKind==effect)
+                owner.finishDrag(e.getEventRelativeTo(&owner).getPosition());
+        }
         void paintButton(Graphics& g,bool over,bool down) override {
             bool header=kind>=0;
             buttonFace(g,getLocalBounds().toFloat(),0,over,down || (header && getToggleState()));
@@ -273,6 +293,8 @@
             refresh(index);
         };
         addAndMakeVisible(routing);
+        addAndMakeVisible(menu);
+        menu.onClick=[this]{ openLibrary(-1); };
         addChildComponent(drawer);
         drawer.setViewedComponent(&library,false);
         auto group=[&](String name,std::initializer_list<int> kinds) {
@@ -281,18 +303,16 @@
             header->setClickingTogglesState(true);
             header->onClick=[this]{ layoutLibrary(); };
             for (int k:kinds) {
-                auto* button=choices.add(new LibraryButton(*this,effects[k].name));
+                auto* button=choices.add(new LibraryButton(*this,effects[k].name,-1,k));
                 library.addChildComponent(button);
+                button->setMouseCursor(MouseCursor::DraggingHandCursor);
                 button->onClick=[this,k]{
-                    const ScopedLock lock(p.edit);
-                    if (!editable(slot) || rows[slot] || rows!=p.chain) return;
-                    auto next=rows;
-                    next[slot]=std::make_shared<Block>(k);
-                    next[slot]->prepare(p.rate);
+                    if (ghostKind>=0) return;
                     int target=slot;
-                    slot=-1;
-                    inspecting=true;
-                    commit(std::move(next),target);
+                    if (target<0)
+                        for (int i=1;editable(i);++i)
+                            if (!rows[i] && !rect(i).isEmpty()) { target=i; break; }
+                    addEffect(k,target);
                 };
             }
         };
@@ -411,6 +431,8 @@
     ~Editor() override { stopTimer(); files.setModel(nullptr); p.removeChangeListener(this); setLookAndFeel(nullptr); }
     void dismiss() {
         inspecting=false;
+        drawer.setVisible(false);
+        ghostKind=dropSlot=-1;
         slot=-1;
         resized();
         repaint();
@@ -423,8 +445,9 @@
         inputMode.setBounds(148,18,86,30);
         quality.setBounds(w-184,18,66,30);
         extend.setBounds(w-108,18,98,30);
-        bool open=slot>=0;
-        drawer.setVisible(open);
+        bool open=drawer.isVisible();
+        menu.setBounds(16,80,34,29);
+        menu.setVisible(!open);
         closeDrawer.setVisible(open);
         drawer.setBounds(16,118,218,h-134);
         closeDrawer.setBounds(184,80,30,28);
@@ -560,6 +583,7 @@
             next.layout.replace(col,end-col,count,'s');
             for (int j=0;j<int(occupied.size());++j) next[i+2*j]=occupied[j];
         }
+        drawer.setVisible(false);
         slot=-1;
         inspecting=false;
         commit(std::move(next),0);
@@ -567,6 +591,55 @@
     int hit(Point<int> point) const {
         for (int i=0;i<int(rows.size());++i) if (rect(i).contains(point)) return i;
         return -1;
+    }
+    void openLibrary(int target) {
+        inspecting=false;
+        slot=target;
+        drawer.setVisible(true);
+        resized();
+        if (editable(slot))
+            routing.setViewPosition(jmax(0,rect(slot).getCentreX()-routing.getWidth()/2),0);
+        drawer.setViewPosition(0,0);
+        repaint();
+    }
+    void addEffect(int kind,int target) {
+        const ScopedLock lock(p.edit);
+        if (!editable(target) || rows[target] || rect(target).isEmpty() || rows!=p.chain) return;
+        auto next=rows;
+        next[target]=std::make_shared<Block>(kind);
+        next[target]->prepare(p.rate);
+        drawer.setVisible(false);
+        slot=-1;
+        inspecting=true;
+        commit(std::move(next),target);
+    }
+    int emptySlotAt(Point<int> point) const {
+        if (!routing.getBounds().contains(point)) return -1;
+        auto local=grid.getLocalPoint(this,point);
+        int i=hit(local);
+        return editable(i) && !rows[i] ? i : -1;
+    }
+    void dragEffect(int kind,Point<int> point) {
+        ghostKind=kind;
+        ghostPosition=point;
+        if (routing.getBounds().contains(point)) {
+            auto local=routing.getLocalPoint(this,point);
+            routing.autoScroll(local.x,local.y,24,16);
+        }
+        dropSlot=emptySlotAt(point);
+        repaint();
+    }
+    void finishDrag(Point<int> point) {
+        int kind=ghostKind;
+        ghostKind=dropSlot=-1;
+        repaint();
+        addEffect(kind,emptySlotAt(point));
+    }
+    void paintOverChildren(Graphics& g) override {
+        if (ghostKind<0) return;
+        g.setOrigin(ghostPosition.x-12,ghostPosition.y-12);
+        g.setColour(mint);
+        icon(g,ghostKind);
     }
     void drop(Point<int> point) {
         int dst=hit(point);
@@ -604,17 +677,13 @@
                 removeBlock(i);
                 return;
             }
+            drawer.setVisible(false);
             slot=-1;
             inspecting=true;
             refresh(i);
             drag=i;
         } else {
-            inspecting=false;
-            slot=i;
-            resized();
-            routing.setViewPosition(jmax(0,rect(i).getCentreX()-routing.getWidth()/2),0);
-            drawer.setViewPosition(0,0);
-            repaint();
+            openLibrary(i);
         }
     }
     static String filePattern(int kind) {
@@ -687,12 +756,12 @@
             g.setColour(Colour(0xff39434e));
             g.fillRect(0,348,getWidth(),1);
         }
-        if (slot>=0) g.fillRoundedRectangle(8,76,226,float(getHeight()-84),10);
+        if (drawer.isVisible()) g.fillRoundedRectangle(8,76,226,float(getHeight()-84),10);
         g.setColour(Colours::lightgrey);
         g.setFont(uiFont(12.f));
         int w=getWidth();
         smoothText(g,"Oversampling",w-267,18,80,30,Justification::centredRight);
-        if (slot>=0) smoothText(g,"ADD EFFECT",25,80,140,28,Justification::centredLeft);
+        if (drawer.isVisible()) smoothText(g,"ADD EFFECT",25,80,140,28,Justification::centredLeft);
         g.setColour(mint);
         g.setFont(uiFont(24.f));
         smoothText(g,"RIFFBOX",13,18,98,30,Justification::centredLeft);
@@ -769,10 +838,14 @@
             auto b=rows[i];
             if (!b) {
                 auto outline=box.toFloat().reduced(14);
-                buttonFace(g,outline,10,grid.hovered==i,i==slot);
-                if (grid.hovered==i) glow(g,outline,10,Colours::white);
-                g.setColour(Colours::white);
-                g.drawRoundedRectangle(outline,10,1.25f);
+                bool target=dropSlot==i;
+                g.setColour(Colour(target ? 0xff193b36 : 0xff14171d));
+                g.fillRoundedRectangle(outline,10);
+                if (target) glow(g,outline,10,mint);
+                else if (grid.hovered==i && ghostKind<0) glow(g,outline,10,Colours::white);
+                g.setColour(target ? mint : Colours::white);
+                g.drawRoundedRectangle(outline,10,target ? 2.5f : 1.25f);
+                if (target) continue;
                 g.setColour(i==slot || grid.hovered==i ? mint : Colour(0xff90a2b1));
                 g.setFont(uiFont(26.f));
                 smoothText(g,"+",box,Justification::centred);
@@ -783,7 +856,7 @@
             bool enabled=!b->bypass.load() && b->error.isEmpty();
             auto outline=box.toFloat().reduced(14);
             outline=outline.withSizeKeepingCentre(outline.getWidth()*1.05f,outline.getHeight()*1.05f);
-            g.setColour(Colour(0xff14171d).interpolatedWith(colour,.06f));
+            g.setColour(Colour(0xff14171d));
             g.fillRoundedRectangle(outline,11);
             if (enabled && g.clipRegionIntersects(box.expanded(9))) glow(g,outline,11,colour);
             g.setColour(colour.withAlpha(enabled ? 1.f : .53f));

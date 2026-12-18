@@ -121,6 +121,32 @@ int main() {
     processor->getStateInformation(data);
     auto removed=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
     if (!removed || removed->getNumChildElements()!=4) return failure(39, __LINE__);
+    auto* menu=dynamic_cast<juce::TextButton*>(editor->getComponentAt(33,94));
+    if (!menu || menu->getButtonText()!="Component library" || !snapshot("chain")) return failure(54,__LINE__);
+    menu->onClick();
+    if (editor->getComponentAt(95,165)!=choice) return failure(55,__LINE__);
+    auto dragFromLibrary=[&](int x,int y,bool release) {
+        juce::Component* source=choice;
+        auto pos=source->getLocalPoint(editor.get(),juce::Point<int>(x,y)).toFloat();
+        auto now=juce::Time::getCurrentTime();
+        juce::MouseEvent event(juce::Desktop::getInstance().getMainMouseSource(),
+            pos,juce::ModifierKeys::leftButtonModifier,1,0,0,0,0,source,source,now,{70,15},now,1,true);
+        if (release) source->mouseUp(event);
+        else source->mouseDrag(event);
+    };
+    dragFromLibrary(509,140,false);
+    dragFromLibrary(509,140,true);
+    processor->getStateInformation(data);
+    auto unchanged=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
+    if (!unchanged || !unchanged->isEquivalentTo(removed.get(),false)) return failure(56,__LINE__);
+    auto beforeDrop=halo(615,175);
+    dragFromLibrary(615,200,false);
+    if (halo(615,175)<=beforeDrop || !snapshot("drag")) return failure(57,__LINE__);
+    dragFromLibrary(615,200,true);
+    processor->getStateInformation(data);
+    auto added=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
+    if (!added || added->getNumChildElements()!=5 || added->getChildElement(3)->getIntAttribute("slot")!=5
+        || added->getChildElement(3)->getIntAttribute("kind")!=1 || !menu->isVisible()) return failure(58,__LINE__);
     editor.reset();
 
     // A mono 16-bit WAV with its only nonzero tap at sample 8.

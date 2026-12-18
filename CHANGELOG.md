@@ -1,5 +1,10 @@
 ﻿# Riffbox changelog
 
+## 1.7.1
+
+- Restored flat chain blocks and added a library menu in the upper-left corner of the chain.
+- Drag a component from the library onto a glowing empty slot. The component icon follows the pointer.
+
 ## 1.7.0
 
 - Matched the buttons to the knobs with shaded faces and beveled edges.

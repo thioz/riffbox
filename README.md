@@ -32,7 +32,8 @@ The script also builds RiffboxRoutingTest and runs CTest. It checks the parallel
 
 - Stereo is the default. Mono averages left and right before the chain. A single-channel host input feeds both sides at full level.
 - Oversampling defaults to Off. Select 2x, 4x or 8x to run the chain at a higher rate. NAM captures still run at their own rate. Higher settings use more CPU and switching resets effect tails. Both selectors are saved with the session.
-- Click an empty slot to open the effects drawer on the left. Click blank grid space or the panel's upper-right close button to dismiss the parameters.
+- Open the component library with the menu at the upper left of the chain. Expand a category and drag an effect onto an empty slot. The icon follows the pointer and the target glows mint. Dropping on an occupied slot leaves it unchanged. Clicking a library item fills the first empty slot unless you opened the drawer by clicking a specific slot.
+- Click blank grid space or the panel's upper-right close button to dismiss the parameters.
 
 - Drag the lower-right corner to scale the editor from 75% to 200%.
 - Click a + to assign an effect. Drag an occupied slot to move it or swap with another block. Add column extends the grid. The chain runs left to right.
