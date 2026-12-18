@@ -21,6 +21,8 @@ struct Block {
         model.process(&in,&out,n);
     }
     std::atomic<float> value, extra, delayMix{38};
+    std::atomic<float> pan{0};
+    SmoothedValue<float> balance;
     std::atomic<bool> bypass{false};
     std::unique_ptr<nam::DSP> models[2];
     bool drive() const { return k==Klon || k==Screamer || k==TS9; }
@@ -74,6 +76,8 @@ struct Block {
         stage={};
         for (auto& filter:filters) filter={};
         rate = sr;
+        balance.reset(sr,.01);
+        balance.setCurrentAndTargetValue(pan.load()*.01f);
         head = 0;
         phase = 0;
         error.clear();
@@ -223,6 +227,12 @@ struct Block {
                 filters[0].apply(audio,rate,110,bands[0].load(),.65);
                 filters[1].apply(audio,rate,750,bands[1].load(),.8);
                 filters[2].apply(audio,rate,4000,bands[2].load(),.65);
+                balance.setTargetValue(pan.load()*.01f);
+                for (int i=0;i<n;++i) {
+                    float position=balance.getNextValue();
+                    l[i]*=1.f-jmax(0.f,position);
+                    r[i]*=1.f+jmin(0.f,position);
+                }
                 return;
             case Output: case Input: audio.multiplyBy(Decibels::decibelsToGain(v)); return;
             case Gate: gate.setRelease(amount); gate.setThreshold(v); gate.process(ctx); return;
@@ -396,6 +406,7 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
             b->value=old->value.load();
             b->extra=old->extra.load();
             b->delayMix=old->delayMix.load();
+            b->pan=old->pan.load();
             b->q=old->q.load();
             b->bypass=old->bypass.load();
             for (int j=0;j<10;++j) b->bands[j]=old->bands[j].load();
@@ -482,7 +493,10 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
             if (b->isDelay()) x->setAttribute("mix",double(b->delayMix.load()));
             x->setAttribute("off",int(b->bypass.load()));
             x->setAttribute("file",b->path);
-            if (b->k==Amp) x->setAttribute("lite",int(b->lite));
+            if (b->k==Amp) {
+                x->setAttribute("lite",int(b->lite));
+                x->setAttribute("pan",double(b->pan.load()));
+            }
             if (b->k==Cab) {
                 x->setAttribute("highPass",double(b->highPass.load()));
                 x->setAttribute("lowPass",double(b->lowPass.load()));
@@ -514,6 +528,7 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
             auto b=std::make_shared<Block>(k);
             b->path=x->getStringAttribute("file");
             b->lite=x->getBoolAttribute("lite");
+            if (k==Amp) b->pan=jlimit(-100.f,100.f,float(x->getDoubleAttribute("pan",0)));
             if (k==Cab) {
                 b->highPass=jlimit(0,20000,x->getIntAttribute("highPass",0));
                 b->lowPass=jlimit(20,20000,x->getIntAttribute("lowPass",20000));

@@ -1,5 +1,10 @@
 ﻿# Riffbox changelog
 
+## 1.7.5
+
+- Added a centered Pan knob to each NAM block. Double-click to reset it.
+- Drop a NAM capture or impulse response directly onto a matching block or its open inspector.
+
 ## 1.7.1
 
 - Restored flat chain blocks and added a library menu in the upper-left corner of the chain.

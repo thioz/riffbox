@@ -1,4 +1,4 @@
-﻿struct Editor : Component, ChangeListener, private Timer, private ListBoxModel {
+﻿struct Editor : Component, ChangeListener, FileDragAndDropTarget, private Timer, private ListBoxModel {
     Typeface::Ptr montserrat=Typeface::createSystemTypefaceFor(
         RiffboxFonts::MontserratRegular_ttf,RiffboxFonts::MontserratRegular_ttfSize);
     Font uiFont(float height) const { return Font(FontOptions(montserrat).withHeight(height)); }
@@ -255,8 +255,9 @@
     Viewport routing, inspector;
     TextButton load{"Load file"}, extend{"Add column"};
     ToggleButton off{"Bypass"};
-    Slider control, secondary, mix, eq[10], cutoff[2];
-    Label mixUnit;
+    Slider control, secondary, mix, pan, eq[10], cutoff[2];
+    Label mixUnit, panUnit;
+    int fileTarget=-1;
     Array<File> siblings;
     struct FileList : ListBox {
         FileList() : ListBox("Audition files") { setOutlineThickness(1); }
@@ -373,6 +374,24 @@
         mix.setRange(0,100,.01);
         mix.setDoubleClickReturnValue(true,38);
         mix.onValueChange=[this]{ rows[index]->delayMix=float(mix.getValue()); };
+        panel.addChildComponent(pan);
+        panel.addChildComponent(panUnit);
+        panUnit.setBounds(860,16,140,28);
+        panUnit.setJustificationType(Justification::centred);
+        panUnit.setText("Pan",dontSendNotification);
+        pan.setBounds(860,44,140,142);
+        pan.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
+        pan.setTextBoxStyle(Slider::TextBoxBelow,false,90,24);
+        pan.setRange(-100,100,1);
+        pan.setDoubleClickReturnValue(true,0);
+        pan.textFromValueFunction=[](double v) {
+            return v==0 ? String("Center") : String(std::abs(int(v)))+(v<0 ? " L" : " R");
+        };
+        pan.valueFromTextFunction=[](const String& text) {
+            auto value=text.retainCharacters("-0123456789").getDoubleValue();
+            return text.containsIgnoreCase("L") ? -std::abs(value) : value;
+        };
+        pan.onValueChange=[this]{ rows[index]->pan=float(pan.getValue()); };
         for (int j=0;j<10;++j) {
             panel.addChildComponent(eq[j]);
             panel.addChildComponent(eqLabels[j]);
@@ -458,7 +477,8 @@
         closePanel.setVisible(inspecting);
         closePanel.setBounds(w-57,355,30,28);
         inspector.setBounds(20,386,w-40,h-398);
-        panel.setSize(jmax(!rows.empty() && rows[index]->k==Graphic ? 1040 : 890,getWidth()-60),204);
+        bool wide=!rows.empty() && (rows[index]->k==Graphic || rows[index]->k==Amp);
+        panel.setSize(jmax(wide ? 1040 : 890,getWidth()-60),204);
     }
     void changeListenerCallback(ChangeBroadcaster*) override { refresh(index); }
     bool editable(int i) const { return i>0 && i<int(rows.size())-1; }
@@ -504,8 +524,11 @@
         auto b=rows[index];
         int k=b->k;
         title.setText(effects[k].name,dontSendNotification);
-        for (auto* dial : {&control,&secondary,&mix,&cutoff[0],&cutoff[1]})
+        for (auto* dial : {&control,&secondary,&mix,&pan,&cutoff[0],&cutoff[1]})
             dial->setColour(Slider::rotarySliderFillColourId,blockColour(*b));
+        pan.setVisible(k==Amp);
+        panUnit.setVisible(k==Amp);
+        pan.setValue(b->pan.load(),dontSendNotification);
         unit.setText(effects[k].unit,dontSendNotification);
         load.setVisible(k==Amp || k==Cab);
         updateFiles(*b);
@@ -689,6 +712,37 @@
     static String filePattern(int kind) {
         return kind==Amp ? "*.nam" : "*.wav;*.aif;*.aiff;*.flac";
     }
+    static int captureType(const StringArray& paths) {
+        if (paths.size()!=1 || !File::isAbsolutePath(paths[0])) return -1;
+        File file(paths[0]);
+        for (int kind : {Amp,Cab})
+            if (WildcardFileFilter(filePattern(kind),{},{}).isFileSuitable(file)) return kind;
+        return -1;
+    }
+    bool isInterestedInFileDrag(const StringArray& paths) override {
+        int kind=captureType(paths);
+        return kind>=0 && std::any_of(rows.begin(),rows.end(),[kind](const Node& b){ return b && b->k==kind; });
+    }
+    int captureAt(const StringArray& paths,Point<int> point) const {
+        int i=-1;
+        if (routing.getBounds().contains(point)) i=hit(grid.getLocalPoint(this,point));
+        else if (inspecting && inspector.getBounds().contains(point)) i=index;
+        return editable(i) && rows[i] && rows[i]->k==captureType(paths) ? i : -1;
+    }
+    void fileDragMove(const StringArray& paths,int x,int y) override {
+        int target=captureAt(paths,{x,y});
+        if (target==fileTarget) return;
+        fileTarget=target;
+        grid.repaint();
+    }
+    void fileDragEnter(const StringArray& paths,int x,int y) override { fileDragMove(paths,x,y); }
+    void fileDragExit(const StringArray&) override { fileTarget=-1; grid.repaint(); }
+    void filesDropped(const StringArray& paths,int x,int y) override {
+        fileDragExit(paths);
+        int target=captureAt(paths,{x,y});
+        if (target<0 || !File(paths[0]).existsAsFile()) return;
+        replaceCapture(rows[target],paths[0],false,true);
+    }
     int getNumRows() override { return siblings.size(); }
     void paintListBoxItem(int row,Graphics& g,int width,int height,bool selected) override {
         if (!isPositiveAndBelow(row,siblings.size())) return;
@@ -729,7 +783,7 @@
                 safe->replaceCapture(old,file.getFullPathName(),false);
             });
     }
-    void replaceCapture(Node old,const String& path,bool lite) {
+    void replaceCapture(Node old,const String& path,bool lite,bool select=false) {
                 auto& proc=p;
                 const ScopedLock lock(proc.edit);
                 Chain next=proc.chain;
@@ -737,12 +791,19 @@
                 if (it==next.end()) return;
                 auto b=std::make_shared<Block>(old->k);
                 b->value=old->value.load();
+                b->pan=old->pan.load();
                 for (int j=0;j<3;++j) b->bands[j]=old->bands[j].load();
                 b->bypass=old->bypass.load();
                 b->path=path;
                 b->lite=lite;
                 b->copyCutoffs(*old);
                 b->prepare(proc.rate);
+                if (select) {
+                    index=int(it-next.begin());
+                    slot=-1;
+                    drawer.setVisible(false);
+                    inspecting=true;
+                }
                 *it=b;
                 proc.publish(std::move(next));
                 refresh(index);
@@ -861,6 +922,11 @@
             if (enabled && g.clipRegionIntersects(box.expanded(9))) glow(g,outline,11,colour);
             g.setColour(colour.withAlpha(enabled ? 1.f : .53f));
             g.drawRoundedRectangle(outline,11,inspecting && i==index ? 3.f : 1.5f);
+            if (fileTarget==i) {
+                glow(g,outline,11,mint);
+                g.setColour(mint);
+                g.drawRoundedRectangle(outline,11,3.f);
+            }
             if (editable(i)) {
                 drawClose(g,removeBounds(i).toFloat().reduced(1),grid.hovered==i && grid.overClose,colour);
                 g.setColour(colour.withAlpha(enabled ? 1.f : .53f));

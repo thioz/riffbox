@@ -426,11 +426,34 @@ int main() {
         state.deleteAllChildElements();
         insert(1,kind,-3);
         auto path=[&](juce::String base) { return dir.getChildFile(base+(kind==1 ? ".nam" : ".wav")).getFullPathName(); };
-        state.getFirstChildElement()->setAttribute("file",path("a"));
         restore();
         editor.reset(processor->createEditor());
         editor->setVisible(true);
-        clickGrid(179,200);
+        auto* target=editor->getComponentAt(179,200)->findParentComponentOfClass<juce::FileDragAndDropTarget>();
+        juce::StringArray match{path("a")}, wrong{dir.getChildFile(kind==1 ? "b.wav" : "b.nam").getFullPathName()};
+        if (!target || !target->isInterestedInFileDrag(match) || target->isInterestedInFileDrag(wrong))
+            return failure(59,__LINE__);
+        target->fileDragEnter(match,179,200);
+        target->filesDropped(match,179,200);
+        target->filesDropped(wrong,179,200);
+        target->filesDropped({path("b")},285,200);
+        processor->getStateInformation(data);
+        auto dropped=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
+        if (dropped->getChildElement(1)->getStringAttribute("file")!=path("a")) return failure(60,__LINE__);
+        if (kind==1) {
+            auto* pan=dynamic_cast<juce::Slider*>(editor->getComponentAt(950,480));
+            if (!pan || pan->getValue()!=0) return failure(61,__LINE__);
+            for (int position : {-100,100}) {
+                pan->setValue(position,juce::sendNotificationSync);
+                for (int i=0;i<1024;++i)
+                    for (int c=0;c<2;++c) buffer.setSample(c,i,.1f*std::sin(.1f*i));
+                processor->processBlock(buffer,midi);
+                int active=position<0 ? 0 : 1;
+                if (!(buffer.getMagnitude(active,512,512)>0) || buffer.getMagnitude(1-active,512,512)!=0)
+                    return failure(62,__LINE__);
+            }
+            pan->setValue(-35,juce::sendNotificationSync);
+        }
         auto* row=editor->getComponentAt(280,453);
         auto* list=row ? row->findParentComponentOfClass<juce::ListBox>() : nullptr;
         if (!list || list->getListBoxModel()->getNumRows()!=2) return failure(47,__LINE__);
@@ -438,9 +461,16 @@ int main() {
         processor->getStateInformation(data);
         auto saved=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
         auto* block=saved->getChildElement(1);
+        if (kind==1 && block->getIntAttribute("pan")!=-35) return failure(63,__LINE__);
         if (block->getStringAttribute("file")!=path("b") || block->getDoubleAttribute("value")!=-3
             || list->getSelectedRow()!=1 || !snapshot(kind==1 ? "models" : "impulses")) return failure(48,__LINE__);
+        target->filesDropped(match,280,453);
+        if (list->getSelectedRow()!=0) return failure(64,__LINE__);
         editor.reset();
+        processor->setStateInformation(data.getData(),int(data.getSize()));
+        processor->getStateInformation(data);
+        auto recalled=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
+        if (kind==1 && recalled->getChildElement(1)->getIntAttribute("pan")!=-35) return failure(65,__LINE__);
     }
     for (auto name : {"a.wav","b.wav","a.nam","b.nam"}) dir.getChildFile(name).deleteFile();
     processor->releaseResources();
