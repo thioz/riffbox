@@ -1,5 +1,11 @@
 ﻿# Riffbox changelog
 
+## 1.5.0
+
+- Remove an effect with the X in its upper-right corner. Removed the duplicate inspector button.
+- Expanded the NAM and Cabinet IR file lists and added folder headings. Double-click a file to audition it.
+- Replaced the model size menu with a Full/Lite toggle for switchable NAM captures.
+
 ## 1.4.0
 
 - Double-click a neighboring NAM or impulse response in the inspector to audition it with the current block settings.

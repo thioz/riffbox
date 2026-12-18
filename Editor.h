@@ -94,7 +94,25 @@
             smooth(g,b.getLocalBounds(),[&](Graphics& hi){ LookAndFeel_V4::drawToggleButton(hi,b,over,down); });
         }
     } theme;
-    ComboBox inputMode, quality, modelSize;
+    ComboBox inputMode, quality;
+    struct ModelToggle : ToggleButton {
+        ModelToggle() : ToggleButton("Lite mode") {}
+        void paintButton(Graphics& g,bool over,bool down) override {
+            auto track=getLocalBounds().toFloat();
+            g.setColour(Colour(over || down ? 0xff39434c : 0xff242b33));
+            g.fillRoundedRectangle(track,6);
+            auto full=track.removeFromLeft(track.getWidth()/2);
+            g.setColour(findColour(ToggleButton::tickColourId));
+            g.fillRoundedRectangle((getToggleState() ? track : full).reduced(2),5);
+            g.setFont(FontOptions(15.f));
+            auto label=[&](String text,Rectangle<float> area,bool active) {
+                g.setColour(active ? Colour(0xff101218) : Colours::white);
+                smoothText(g,text,area.toNearestInt(),Justification::centred);
+            };
+            label("Full",full,!getToggleState());
+            label("Lite",track,getToggleState());
+        }
+    } modelSize;
     Component panel, library;
     Viewport drawer;
     struct LibraryButton : TextButton {
@@ -132,12 +150,13 @@
     int slot=-1;
     bool inspecting=false;
     Viewport routing, inspector;
-    TextButton remove{"Remove"}, load{"Load file"}, extend{"Add column"};
+    TextButton load{"Load file"}, extend{"Add column"};
     ToggleButton off{"Bypass"};
     Slider control, secondary, mix, eq[10], cutoff[2];
     Label mixUnit;
     Array<File> siblings;
     ListBox files{"Audition files"};
+    Label folder;
     Label cutoffNames[2];
     Label eqLabels[10];
     Label title, unit, status, secondaryUnit;
@@ -205,23 +224,26 @@
         addAndMakeVisible(extend);
         routing.setViewedComponent(&grid,false);
         inspector.setViewedComponent(&panel,false);
-        for (Component* c:std::initializer_list<Component*>{&remove,&load,&off,&control,&secondary,&secondaryUnit,&title,&unit,&status})
+        for (Component* c:std::initializer_list<Component*>{&load,&off,&control,&secondary,&secondaryUnit,&title,&unit,&status})
             panel.addAndMakeVisible(c);
         title.setBounds(28,12,330,42);
         title.setFont(uiFont(25.f));
         status.setBounds(28,58,410,48);
-        load.setBounds(32,118,185,36);
+        load.setBounds(18,83,142,32);
         panel.addChildComponent(modelSize);
+        panel.addChildComponent(folder);
+        folder.setBounds(174,6,260,28);
+        folder.setColour(Label::textColourId,mint);
+        folder.setFont(uiFont(14.f));
         panel.addChildComponent(files);
         files.setModel(this);
-        files.setBounds(216,8,214,106);
-        files.setRowHeight(21);
+        files.setBounds(176,34,258,154);
+        files.setRowHeight(22);
         files.setColour(ListBox::backgroundColourId,Colour(0xff101218));
-        modelSize.setBounds(232,118,110,36);
-        modelSize.addItemList({"Lite","Full"},1);
-        modelSize.onChange=[this] {
+        modelSize.setBounds(18,121,142,32);
+        modelSize.onClick=[this] {
             auto old=rows[index];
-            if (old->switchable) replaceCapture(old,old->path,modelSize.getSelectedId()==1);
+            if (old->switchable) replaceCapture(old,old->path,modelSize.getToggleState());
         };
         unit.setBounds(460,16,200,28);
         control.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
@@ -280,7 +302,6 @@
             };
         }
         off.setBounds(32,156,130,32);
-        remove.setBounds(172,156,122,32);
         extend.onClick=[this] {
             if (rows.size()>=8194) return;
             auto next=rows;
@@ -289,7 +310,6 @@
             commit(std::move(next),index==int(rows.size())-1 ? index+2 : index);
             routing.setViewPosition(grid.getWidth(),0);
         };
-        remove.onClick=[this]{ removeBlock(index); };
         off.onClick=[this]{ rows[index]->bypass=off.getToggleState(); grid.repaint(); };
         control.onValueChange=[this]{
             rows[index]->value=float(control.getValue());
@@ -387,14 +407,16 @@
             cutoff[j].setValue(j ? b->lowPass.load() : b->highPass.load(),dontSendNotification);
         }
         modelSize.setVisible(k==Amp && b->switchable);
-        modelSize.setSelectedId(b->lite ? 1 : 2,dontSendNotification);
+        modelSize.setToggleState(b->lite,dontSendNotification);
         status.setText(b->error.isNotEmpty() ? b->error+"  /  bypassed" :
             (b->path.isEmpty() ? (editable(index) ? "Drag to another slot to move or swap" : "Fixed gain stage")
                                : File(b->path).getFileName()),dontSendNotification);
         resized();
         control.setVisible(k!=Graphic);
-        title.setSize(files.isVisible() ? 184 : 330,42);
-        status.setBounds(28,58,files.isVisible() ? 184 : k==Graphic ? 260 : 400,48);
+        bool capture=k==Amp || k==Cab;
+        title.setBounds(capture ? Rectangle<int>(14,4,150,34) : Rectangle<int>(28,12,330,42));
+        status.setBounds(capture ? Rectangle<int>(14,37,150,44) : Rectangle<int>(28,58,k==Graphic ? 260 : 400,48));
+        off.setTopLeftPosition(capture ? 18 : 32,156);
         for (int j=0;j<10;++j) {
             bool graphic=k==Graphic;
             bool visible=graphic || ((k==Parametric || b->drive()) && j==0) || (k==Amp && j<3);
@@ -418,7 +440,6 @@
         secondary.setValue(b->extra.load(),dontSendNotification);
         off.setToggleState(b->bypass.load(),dontSendNotification);
         off.setVisible(true);
-        remove.setVisible(editable(index));
         inspector.setViewPosition(0,0);
         grid.repaint();
         repaint();
@@ -515,7 +536,7 @@
     void paintListBoxItem(int row,Graphics& g,int width,int height,bool selected) override {
         if (!isPositiveAndBelow(row,siblings.size())) return;
         if (selected) g.fillAll(Colour(0xff25343b));
-        g.setColour(siblings[row].getFullPathName()==rows[index]->path ? mint : Colours::white);
+        g.setColour(siblings[row]==File(rows[index]->path) ? mint : Colours::white);
         g.setFont(uiFont(14.f));
         g.drawText(siblings[row].getFileName(),6,0,width-12,height,Justification::centredLeft);
     }
@@ -523,14 +544,17 @@
         if (!isPositiveAndBelow(row,siblings.size())) return;
         auto path=siblings[row].getFullPathName();
         auto old=rows[index];
-        if (path!=old->path || old->error.isNotEmpty()) replaceCapture(old,path,false);
+        if (siblings[row]!=File(old->path) || old->error.isNotEmpty()) replaceCapture(old,path,false);
     }
     void updateFiles(const Block& block) {
         bool show=inspecting && (block.k==Amp || block.k==Cab) && File::isAbsolutePath(block.path);
         files.setVisible(show);
+        folder.setVisible(show);
         if (!show) return;
         File current(block.path);
-        siblings=current.getParentDirectory().findChildFiles(File::findFiles,false,filePattern(block.k));
+        auto directory=current.getParentDirectory();
+        folder.setText(String(block.k==Amp ? "NAM" : "IR")+"  /  "+directory.getFileName(),dontSendNotification);
+        siblings=directory.findChildFiles(File::findFiles,false,filePattern(block.k));
         siblings.sort();
         files.updateContent();
         int row=siblings.indexOf(current);

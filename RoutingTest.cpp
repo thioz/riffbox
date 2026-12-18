@@ -1,5 +1,6 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <iostream>
+#include <iomanip>
 
 static int failure(int code,int line) {
     std::cerr << "RoutingTest.cpp:" << line << " failed check " << code << std::endl;
@@ -152,9 +153,25 @@ int main() {
     auto* lp=dynamic_cast<juce::Slider*>(editor->getComponentAt(810,480));
     if (!hp || !lp || hp->getValue()!=0 || lp->getValue()!=20000) return failure(34, __LINE__);
     overlay->setValue(-6,juce::sendNotificationSync);
-    if (level->getValue()!=-6 || std::abs(irPeak()/unity-juce::Decibels::decibelsToGain(-6.f))>.001f) return failure(26, __LINE__);
+    // JUCE snaps to 0.01 dB steps. A fused multiply-add can round a step
+    // differently from separate multiplication and addition on another CPU.
+    auto checkLevel=[&](double expected) {
+        const double gridDb=overlay->getValue(), inspectorDb=level->getValue();
+        if (std::abs(gridDb-expected)<1.e-9 && std::abs(inspectorDb-expected)<1.e-9) return true;
+        std::cerr << std::setprecision(17) << "Cabinet level expected " << expected
+                  << " dB, grid " << gridDb << ", inspector " << inspectorDb << std::endl;
+        return false;
+    };
+    if (!checkLevel(-6)) return failure(26, __LINE__);
+    const float measured=irPeak()/unity;
+    const float expectedGain=juce::Decibels::decibelsToGain(-6.f);
+    if (!(std::abs(measured-expectedGain)<=.001f)) {
+        std::cerr << "Cabinet gain expected " << expectedGain << ", measured " << measured
+                  << ", reference tap " << unity << std::endl;
+        return failure(49, __LINE__);
+    }
     level->setValue(-60,juce::sendNotificationSync);
-    if (overlay->getValue()!=-60 || irPeak()!=0) return failure(27, __LINE__);
+    if (!checkLevel(-60) || irPeak()!=0) return failure(27, __LINE__);
     level->setValue(0,juce::sendNotificationSync);
     auto toneLevel=[&](float hz) {
         for (int j=0;j<3;++j) {
@@ -284,10 +301,8 @@ int main() {
     editor.reset(processor->createEditor());
     editor->setVisible(true);
     clickGrid(179,200);
-    auto* component=editor->getComponentAt(292,522);
-    auto* selector=dynamic_cast<juce::ComboBox*>(component);
-    if (!selector && component) selector=component->findParentComponentOfClass<juce::ComboBox>();
-    if (!selector || selector->getText()!="Full") return failure(19, __LINE__);
+    auto* selector=dynamic_cast<juce::ToggleButton*>(editor->getComponentAt(145,522));
+    if (!selector || selector->getToggleState()) return failure(19, __LINE__);
     auto renderCapture=[&] {
         juce::AudioBuffer<float> audio(2,1024);
         audio.clear();
@@ -296,7 +311,13 @@ int main() {
         return audio;
     };
     auto full=renderCapture();
-    selector->setSelectedId(1,juce::sendNotificationSync);
+    selector->setToggleState(true,juce::sendNotificationSync);
+    if (!selector->getToggleState()) return failure(50, __LINE__);
+    selector->setToggleState(false,juce::sendNotificationSync);
+    processor->getStateInformation(data);
+    auto fullPreset=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
+    if (!fullPreset || fullPreset->getChildElement(1)->getBoolAttribute("lite")) return failure(51, __LINE__);
+    selector->setToggleState(true,juce::sendNotificationSync);
     auto lite=renderCapture();
     editor->setSize(1375,775);
     if (!snapshot("a2")) return failure(20, __LINE__);
@@ -379,10 +400,10 @@ int main() {
         editor.reset(processor->createEditor());
         editor->setVisible(true);
         clickGrid(179,200);
-        auto* row=editor->getComponentAt(280,425);
+        auto* row=editor->getComponentAt(280,453);
         auto* list=row ? row->findParentComponentOfClass<juce::ListBox>() : nullptr;
         if (!list || list->getListBoxModel()->getNumRows()!=2) return failure(47,__LINE__);
-        clickGrid(280,425,2);
+        clickGrid(280,453,2);
         processor->getStateInformation(data);
         auto saved=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
         auto* block=saved->getChildElement(1);
