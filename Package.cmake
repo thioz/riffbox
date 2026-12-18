@@ -9,7 +9,7 @@ string(TIMESTAMP stamp "%Y%m%d-%H%M%S" UTC)
 if(APPLE)
     set(platform "macOS-arm64")
     set(bundle "${folder}/Riffbox.vst3")
-    execute_process(COMMAND /usr/bin/lipo -verify_arch arm64 "${bundle}/Contents/MacOS/Riffbox"
+    execute_process(COMMAND /usr/bin/lipo "${bundle}/Contents/MacOS/Riffbox" -verify_arch arm64
         COMMAND_ERROR_IS_FATAL ANY)
     execute_process(COMMAND /usr/bin/codesign --force --sign - "${bundle}" COMMAND_ERROR_IS_FATAL ANY)
     execute_process(COMMAND /usr/bin/codesign --verify --strict "${bundle}" COMMAND_ERROR_IS_FATAL ANY)

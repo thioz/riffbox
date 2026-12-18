@@ -2,24 +2,55 @@
     Typeface::Ptr montserrat=Typeface::createSystemTypefaceFor(
         RiffboxFonts::MontserratRegular_ttf,RiffboxFonts::MontserratRegular_ttfSize);
     Font uiFont(float height) const { return Font(FontOptions(montserrat).withHeight(height)); }
+    static Colour blockColour(const Block& block) {
+        int k=block.k;
+        return Colour(k==Amp ? 0xffff912e : k==Cab ? 0xffff525b :
+            block.isDelay() ? 0xff459bff : k==Pitch ? 0xffffd945 :
+            block.isVerb() ? 0xff45dc88 : k==Graphic || k==Parametric ? 0xffb277ff :
+            k>=Screamer && k<=TS9 ? 0xffff89b5 :
+            k==Solid || k==Fet || k==Gate ? 0xffbdcedd :
+            k==Input || k==Output ? Colours::lightgrey.getARGB() : 0xff4ed8ff);
+    }
+    static void drawDial(Graphics& g,Rectangle<float> area,float pos,Colour accent) {
+        Graphics::ScopedSaveState save(g);
+        auto centre=area.getCentre();
+        float scale=jmin(area.getWidth(),area.getHeight())/112.f;
+        if (scale<=0) return;
+        g.addTransform(AffineTransform::scale(scale).translated(centre.x,centre.y));
+        auto disc=[&](float r,Colour top,Colour bottom,float y=0.f) {
+            g.setGradientFill(ColourGradient(top,0,y-r,bottom,0,y+r,false));
+            g.fillEllipse(-r,y-r,2*r,2*r);
+        };
+        disc(51,Colour(0xff050609),Colour(0xff35383e));
+        const float start=-2.36f, end=2.36f, angle=start+(end-start)*pos;
+        auto arc=[&](float stop,Colour colour) {
+            if (stop<=start) return;
+            Path path;
+            path.addCentredArc(0,0,45,45,0,start,stop,true);
+            g.setColour(colour);
+            g.strokePath(path,PathStrokeType(9,PathStrokeType::curved,PathStrokeType::butt));
+        };
+        arc(end,Colour(0xff43474e));
+        arc(angle,accent);
+        for (int i=0;i<6;++i) {
+            g.setColour(Colours::black.withAlpha(.12f));
+            g.fillEllipse(-40.f, -35.f+i,80.f,80.f);
+        }
+        disc(40,Colour(0xff101114),Colours::black);
+        disc(38,Colour(0xff93959a),Colour(0xff101114));
+        disc(33,Colour(0xff232428),Colour(0xff64666b));
+        disc(32,Colour(0xff606268),Colour(0xff383a40));
+        auto pointer=Line<float>(Point<float>().getPointOnCircumference(19.f,angle),
+                                 Point<float>().getPointOnCircumference(35.f,angle));
+        g.setColour(Colour(0xff202126));
+        g.drawLine(pointer,scale<.5f ? 8.f : 5.f);
+        g.setColour(accent);
+        g.drawLine(pointer,scale<.5f ? 5.f : 3.f);
+    }
     struct IRLevel : Slider {
         void paint(Graphics& g) override {
-            auto dial=getLocalBounds().toFloat().reduced(3);
-            g.setColour(Colour(0xff0d1016));
-            g.fillEllipse(dial);
-            auto centre=dial.getCentre();
-            float start=-2.4f, angle=start+4.8f*float(valueToProportionOfLength(getValue()));
-            auto arc=[&](float end,Colour colour) {
-                Path line;
-                line.addCentredArc(centre.x,centre.y,11,11,0,start,end,true);
-                g.setColour(colour);
-                g.strokePath(line,PathStrokeType(2.5f,PathStrokeType::curved,PathStrokeType::rounded));
-            };
-            arc(2.4f,Colour(0xff48515b));
-            arc(angle,Colour(0xffff525b));
-            g.setColour(Colours::white);
-            g.drawLine(Line<float>(centre.getPointOnCircumference(2.f,angle),
-                                    centre.getPointOnCircumference(8.f,angle)),2);
+            drawDial(g,getLocalBounds().toFloat(),float(valueToProportionOfLength(getValue())),
+                     findColour(Slider::rotarySliderFillColourId));
         }
     };
     OwnedArray<Slider> levelsOnGrid;
@@ -36,13 +67,19 @@
         Editor& owner;
         explicit Grid(Editor& e) : owner(e) {}
         int hovered=-1;
-        void hover(int next) {
-            if (next==hovered) return;
+        bool overClose=false;
+        void hover(int next,bool close=false) {
+            if (next==hovered && overClose==close) return;
+            overClose=close;
             if (hovered>=0) repaint(owner.rect(hovered).expanded(9));
             hovered=next;
             if (hovered>=0) repaint(owner.rect(hovered).expanded(9));
         }
-        void mouseMove(const MouseEvent& e) override { hover(owner.hit(e.getPosition())); }
+        void mouseMove(const MouseEvent& e) override {
+            auto point=e.getPosition();
+            int i=owner.hit(point);
+            hover(i,owner.editable(i) && owner.rows[i] && owner.removeBounds(i).contains(point));
+        }
         void mouseEnter(const MouseEvent& e) override { mouseMove(e); }
         void mouseExit(const MouseEvent&) override { hover(-1); }
         void paint(Graphics& g) override { owner.drawGrid(g); }
@@ -83,7 +120,32 @@
     static void smoothText(Graphics& g,const String& text,int x,int y,int w,int h,Justification align) {
         smoothText(g,text,{x,y,w,h},align);
     }
+    static void buttonFace(Graphics& g,Rectangle<float> box,float radius,bool over,bool down) {
+        auto layer=[&](float inset,Colour top,Colour bottom) {
+            auto area=box.reduced(inset);
+            g.setGradientFill(ColourGradient(top,0,area.getY(),bottom,0,area.getBottom(),false));
+            if (radius==0) g.fillRect(area);
+            else g.fillRoundedRectangle(area,jmax(1.f,radius-inset));
+        };
+        layer(0,Colour(0xff08090c),Colour(0xff07080b));
+        layer(1,Colour(down ? 0xff16181c : 0xff93959a),Colour(down ? 0xff61646b : 0xff191b20));
+        layer(2,Colour(down ? 0xff23262b : over ? 0xff696d76 : 0xff50535b),
+                Colour(down ? 0xff40434b : over ? 0xff40434b : 0xff303239));
+    }
     struct Theme : LookAndFeel_V4 {
+        void drawButtonBackground(Graphics& g,Button& b,const Colour&,bool over,bool down) override {
+            buttonFace(g,b.getLocalBounds().toFloat(),6,over,down);
+        }
+        void drawComboBox(Graphics& g,int w,int h,bool down,int x,int y,int aw,int ah,ComboBox& box) override {
+            buttonFace(g,{0,0,float(w),float(h)},6,box.isMouseOver(true),down);
+            float cx=x+aw*.5f, cy=y+ah*.5f;
+            g.setColour(Colours::white);
+            g.drawLine(cx-5,cy-2,cx,cy+2,1.5f);
+            g.drawLine(cx,cy+2,cx+5,cy-2,1.5f);
+        }
+        void drawRotarySlider(Graphics& g,int x,int y,int w,int h,float pos,float,float,Slider& slider) override {
+            drawDial(g,Rectangle<int>(x,y,w,h).toFloat(),pos,slider.findColour(Slider::rotarySliderFillColourId));
+        }
         void drawLabel(Graphics& g,Label& label) override {
             smooth(g,label.getLocalBounds(),[&](Graphics& hi){ LookAndFeel_V4::drawLabel(hi,label); });
         }
@@ -91,7 +153,11 @@
             smooth(g,b.getLocalBounds(),[&](Graphics& hi){ LookAndFeel_V4::drawButtonText(hi,b,over,down); });
         }
         void drawToggleButton(Graphics& g,ToggleButton& b,bool over,bool down) override {
-            smooth(g,b.getLocalBounds(),[&](Graphics& hi){ LookAndFeel_V4::drawToggleButton(hi,b,over,down); });
+            buttonFace(g,b.getLocalBounds().toFloat(),6,over,down || b.getToggleState());
+            drawTickBox(g,b,14,7,18,18,b.getToggleState(),b.isEnabled(),over,down);
+            g.setColour(b.getToggleState() ? b.findColour(ToggleButton::tickColourId) : Colours::white);
+            g.setFont(FontOptions(15.f));
+            smoothText(g,b.getButtonText(),b.getLocalBounds().withTrimmedLeft(38),Justification::centredLeft);
         }
     } theme;
     ComboBox inputMode, quality;
@@ -99,11 +165,11 @@
         ModelToggle() : ToggleButton("Lite mode") {}
         void paintButton(Graphics& g,bool over,bool down) override {
             auto track=getLocalBounds().toFloat();
-            g.setColour(Colour(over || down ? 0xff39434c : 0xff242b33));
-            g.fillRoundedRectangle(track,6);
+            buttonFace(g,track,6,over,down);
             auto full=track.removeFromLeft(track.getWidth()/2);
-            g.setColour(findColour(ToggleButton::tickColourId));
-            g.fillRoundedRectangle((getToggleState() ? track : full).reduced(2),5);
+            auto accent=findColour(ToggleButton::tickColourId);
+            g.setGradientFill(ColourGradient(accent.brighter(.22f),0,2,accent.darker(.22f),0,track.getBottom(),false));
+            g.fillRoundedRectangle((getToggleState() ? track : full).reduced(3),4);
             g.setFont(FontOptions(15.f));
             auto label=[&](String text,Rectangle<float> area,bool active) {
                 g.setColour(active ? Colour(0xff101218) : Colours::white);
@@ -121,7 +187,7 @@
         LibraryButton(Editor& e,String name,int k=-1) : TextButton(name),owner(e),kind(k) {}
         void paintButton(Graphics& g,bool over,bool down) override {
             bool header=kind>=0;
-            g.fillAll(Colour(down ? 0xff384950 : over ? 0xff29343c : header ? 0xff101218 : 0xff20242c));
+            buttonFace(g,getLocalBounds().toFloat(),0,over,down || (header && getToggleState()));
             g.setColour(header ? owner.mint : Colours::white);
             g.setFont(owner.uiFont(header ? 13.f : 15.f));
             smoothText(g,getButtonText(),header ? 34 : 14,0,header ? 138 : 176,getHeight(),Justification::centredLeft);
@@ -146,7 +212,24 @@
         }
         library.setSize(196,y);
     }
-    TextButton closePanel{String::charToString(0xd7)}, closeDrawer{String::charToString(0xd7)};
+    static void drawClose(Graphics& g,Rectangle<float> box,bool over,Colour accent) {
+        float radius=box.getHeight()*.5f;
+        if (over) glow(g,box,radius,accent);
+        buttonFace(g,box,radius,over,false);
+        g.setColour(over ? accent : Colour(0xff66707c));
+        g.drawRoundedRectangle(box,radius,1.f);
+        auto cross=box.withSizeKeepingCentre(7,7);
+        g.setColour(over ? accent : Colours::white);
+        g.drawLine({cross.getTopLeft(),cross.getBottomRight()},1.6f);
+        g.drawLine({cross.getTopRight(),cross.getBottomLeft()},1.6f);
+    }
+    struct CloseButton : TextButton {
+        CloseButton() : TextButton("Close") {}
+        void paintButton(Graphics& g,bool over,bool down) override {
+            drawClose(g,getLocalBounds().toFloat().withSizeKeepingCentre(20,20),over || down,
+                      findColour(ToggleButton::tickColourId));
+        }
+    } closePanel, closeDrawer;
     int slot=-1;
     bool inspecting=false;
     Viewport routing, inspector;
@@ -155,7 +238,13 @@
     Slider control, secondary, mix, eq[10], cutoff[2];
     Label mixUnit;
     Array<File> siblings;
-    ListBox files{"Audition files"};
+    struct FileList : ListBox {
+        FileList() : ListBox("Audition files") { setOutlineThickness(1); }
+        void paintOverChildren(Graphics& g) override {
+            g.setGradientFill(ColourGradient(Colour(0xff777b84),0,0,Colour(0xff35383e),0,float(getHeight()),false));
+            g.drawRect(getLocalBounds(),1);
+        }
+    } files;
     Label folder;
     Label cutoffNames[2];
     Label eqLabels[10];
@@ -249,12 +338,10 @@
         control.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
         control.setTextBoxStyle(Slider::TextBoxBelow,false,90,24);
         control.setBounds(440,44,140,142);
-        control.setColour(Slider::rotarySliderFillColourId,mint);
         secondaryUnit.setBounds(600,16,145,28);
         secondary.setBounds(580,44,140,142);
         secondary.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
         secondary.setTextBoxStyle(Slider::TextBoxBelow,false,90,24);
-        secondary.setColour(Slider::rotarySliderFillColourId,mint);
         secondary.onValueChange=[this]{ rows[index]->extra=float(secondary.getValue()); };
         panel.addChildComponent(mix);
         panel.addChildComponent(mixUnit);
@@ -263,7 +350,6 @@
         mix.setBounds(720,44,140,142);
         mix.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
         mix.setTextBoxStyle(Slider::TextBoxBelow,false,90,24);
-        mix.setColour(Slider::rotarySliderFillColourId,mint);
         mix.setRange(0,100,.01);
         mix.setDoubleClickReturnValue(true,38);
         mix.onValueChange=[this]{ rows[index]->delayMix=float(mix.getValue()); };
@@ -291,7 +377,6 @@
             knob.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
             knob.setBounds(580+j*140,44,140,142);
             knob.setTextBoxStyle(Slider::TextBoxBelow,false,100,24);
-            knob.setColour(Slider::rotarySliderFillColourId,mint);
             knob.setRange(j ? 20 : 0,20000,1);
             knob.setSkewFactorFromMidPoint(j ? 5000 : 500);
             knob.setDoubleClickReturnValue(true,j ? 20000 : 0);
@@ -366,6 +451,7 @@
         for (int i=1;i<int(rows.size())-1;++i) {
             if (!rows[i] || rows[i]->k!=Cab) continue;
             auto* knob=levelsOnGrid.add(new IRLevel);
+            knob->setColour(Slider::rotarySliderFillColourId,blockColour(*rows[i]));
             grid.addAndMakeVisible(knob);
             auto box=rect(i);
             knob->setBounds(box.getCentreX()-34,box.getCentreY()-33,30,30);
@@ -395,6 +481,8 @@
         auto b=rows[index];
         int k=b->k;
         title.setText(effects[k].name,dontSendNotification);
+        for (auto* dial : {&control,&secondary,&mix,&cutoff[0],&cutoff[1]})
+            dial->setColour(Slider::rotarySliderFillColourId,blockColour(*b));
         unit.setText(effects[k].unit,dontSendNotification);
         load.setVisible(k==Amp || k==Cab);
         updateFiles(*b);
@@ -665,8 +753,7 @@
         for (int i=1;editable(i);i+=2) {
             if (rows.split(i) && !rows.fork(i)) continue;
             auto button=forkButton(i).toFloat();
-            g.setColour(Colour(0xff17232c));
-            g.fillEllipse(button);
+            buttonFace(g,button,button.getHeight()*.5f,false,rows.fork(i));
             g.setColour(rows.fork(i) ? mint : Colour(0xffa4b9c9));
             g.drawEllipse(button,1);
             float x=button.getCentreX(), d=rows.fork(i) ? -1.f : 1.f;
@@ -682,8 +769,7 @@
             auto b=rows[i];
             if (!b) {
                 auto outline=box.toFloat().reduced(14);
-                g.setColour(Colour(0xff1c242d));
-                g.fillRoundedRectangle(outline,10);
+                buttonFace(g,outline,10,grid.hovered==i,i==slot);
                 if (grid.hovered==i) glow(g,outline,10,Colours::white);
                 g.setColour(Colours::white);
                 g.drawRoundedRectangle(outline,10,1.25f);
@@ -693,12 +779,7 @@
                 continue;
             }
             int k=b->k;
-            Colour colour(k==Amp ? 0xffff912e : k==Cab ? 0xffff525b :
-                b->isDelay() ? 0xff459bff : k==Pitch ? 0xffffd945 :
-                b->isVerb() ? 0xff45dc88 : k==Graphic || k==Parametric ? 0xffb277ff :
-                k>=Screamer && k<=TS9 ? 0xffff89b5 :
-                k==Solid || k==Fet || k==Gate ? 0xffbdcedd :
-                k==Input || k==Output ? Colours::lightgrey.getARGB() : 0xff4ed8ff);
+            auto colour=blockColour(*b);
             bool enabled=!b->bypass.load() && b->error.isEmpty();
             auto outline=box.toFloat().reduced(14);
             outline=outline.withSizeKeepingCentre(outline.getWidth()*1.05f,outline.getHeight()*1.05f);
@@ -708,13 +789,7 @@
             g.setColour(colour.withAlpha(enabled ? 1.f : .53f));
             g.drawRoundedRectangle(outline,11,inspecting && i==index ? 3.f : 1.5f);
             if (editable(i)) {
-                auto badge=removeBounds(i).toFloat().reduced(1);
-                g.setColour(Colour(0xff20242c));
-                g.fillEllipse(badge);
-                g.setColour(Colours::white);
-                auto cross=badge.reduced(6);
-                g.drawLine({cross.getTopLeft(),cross.getBottomRight()},1.6f);
-                g.drawLine({cross.getTopRight(),cross.getBottomLeft()},1.6f);
+                drawClose(g,removeBounds(i).toFloat().reduced(1),grid.hovered==i && grid.overClose,colour);
                 g.setColour(colour.withAlpha(enabled ? 1.f : .53f));
             }
             Graphics::ScopedSaveState saved(g);

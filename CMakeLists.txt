@@ -1,5 +1,5 @@
 ﻿cmake_minimum_required(VERSION 3.24)
-project(Riffbox VERSION 1.5.0 LANGUAGES C CXX)
+project(Riffbox VERSION 1.7.0 LANGUAGES C CXX)
 if(APPLE)
     enable_language(OBJCXX)
     set(CMAKE_OBJCXX_STANDARD 20)

@@ -1,5 +1,16 @@
 ﻿# Riffbox changelog
 
+## 1.7.0
+
+- Matched the buttons to the knobs with shaded faces and beveled edges.
+- Added a thin shaded outline around the NAM and Cabinet IR file lists.
+
+## 1.6.0
+
+- Fixed Apple Silicon package verification by passing the VST3 binary to lipo before the architecture check.
+- Added beveled knobs with continuous arcs and position marks in each block's color.
+- Added a thin outline and hover glow to close and effect removal buttons.
+
 ## 1.5.0
 
 - Remove an effect with the X in its upper-right corner. Removed the duplicate inspector button.

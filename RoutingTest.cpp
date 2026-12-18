@@ -93,6 +93,11 @@ int main() {
     if (halo(285,114)>=active) return failure(16, __LINE__);
     clickGrid(285,140,2);
     if (halo(285,114)!=active) return failure(17, __LINE__);
+    auto closeIdle=halo(310,105);
+    clickGrid(310,115,0);
+    if (halo(310,105)<=closeIdle || !snapshot("close-hover")) return failure(52, __LINE__);
+    clickGrid(285,140,0);
+    if (halo(310,105)!=closeIdle) return failure(53, __LINE__);
     clickGrid(179,200);
     auto* header=dynamic_cast<juce::TextButton*>(editor->getComponentAt(95,133));
     auto* drive=dynamic_cast<juce::TextButton*>(editor->getComponentAt(95,165));
