@@ -97,7 +97,37 @@
     ComboBox inputMode, quality, modelSize;
     Component panel, library;
     Viewport drawer;
-    OwnedArray<TextButton> choices;
+    struct LibraryButton : TextButton {
+        Editor& owner;
+        int kind;
+        LibraryButton(Editor& e,String name,int k=-1) : TextButton(name),owner(e),kind(k) {}
+        void paintButton(Graphics& g,bool over,bool down) override {
+            bool header=kind>=0;
+            g.fillAll(Colour(down ? 0xff384950 : over ? 0xff29343c : header ? 0xff101218 : 0xff20242c));
+            g.setColour(header ? owner.mint : Colours::white);
+            g.setFont(owner.uiFont(header ? 13.f : 15.f));
+            smoothText(g,getButtonText(),header ? 34 : 14,0,header ? 138 : 176,getHeight(),Justification::centredLeft);
+            if (!header) return;
+            if (getToggleState()) g.drawLine(177,15,187,15,2);
+            else g.drawArrow(Line<float>(177,15,187,15),1.5f,9,5);
+            g.addTransform(AffineTransform::scale(.75f).translated(8,6));
+            owner.icon(g,kind);
+        }
+    };
+    OwnedArray<LibraryButton> choices;
+    void layoutLibrary() {
+        int y=0;
+        bool expanded=false;
+        for (auto* button:choices) {
+            bool header=button->kind>=0;
+            button->setVisible(header || expanded);
+            if (header) expanded=button->getToggleState();
+            if (!button->isVisible()) continue;
+            button->setBounds(0,y,196,header ? 30 : 32);
+            y+=header ? 32 : 35;
+        }
+        library.setSize(196,y);
+    }
     TextButton closePanel{String::charToString(0xd7)}, closeDrawer{String::charToString(0xd7)};
     int slot=-1;
     bool inspecting=false;
@@ -134,20 +164,14 @@
         addAndMakeVisible(routing);
         addChildComponent(drawer);
         drawer.setViewedComponent(&library,false);
-        int y=0;
         auto group=[&](String name,std::initializer_list<int> kinds) {
-            auto* header=choices.add(new TextButton(name));
+            auto* header=choices.add(new LibraryButton(*this,name,*kinds.begin()));
             library.addAndMakeVisible(header);
-            header->setInterceptsMouseClicks(false,false);
-            header->setColour(TextButton::textColourOffId,mint);
-            header->setColour(TextButton::buttonColourId,Colour(0xff101218));
-            header->setBounds(0,y,196,30);
-            y+=32;
+            header->setClickingTogglesState(true);
+            header->onClick=[this]{ layoutLibrary(); };
             for (int k:kinds) {
-                auto* button=choices.add(new TextButton(effects[k].name));
-                library.addAndMakeVisible(button);
-                button->setBounds(0,y,196,32);
-                y+=35;
+                auto* button=choices.add(new LibraryButton(*this,effects[k].name));
+                library.addChildComponent(button);
                 button->onClick=[this,k]{
                     const ScopedLock lock(p.edit);
                     if (!editable(slot) || rows[slot] || rows!=p.chain) return;
@@ -169,7 +193,7 @@
         group("PITCH & MODULATION",{Pitch,Chorus,Flanger,Tremolo,Phaser});
         group("DELAY",{Slap,Digital,Tape,Ping});
         group("REVERB",{Plate,Room,Shimmer,Spring,Hall});
-        library.setSize(196,y);
+        layoutLibrary();
         addChildComponent(closeDrawer);
         closeDrawer.onClick=[this]{ dismiss(); };
         addChildComponent(closePanel);
@@ -246,13 +270,7 @@
             commit(std::move(next),index==int(rows.size())-1 ? index+2 : index);
             routing.setViewPosition(grid.getWidth(),0);
         };
-        remove.onClick=[this] {
-            if (!editable(index)) return;
-            auto next=rows;
-            next[index].reset();
-            inspecting=false;
-            commit(std::move(next),0);
-        };
+        remove.onClick=[this]{ removeBlock(index); };
         off.onClick=[this]{ rows[index]->bypass=off.getToggleState(); grid.repaint(); };
         control.onValueChange=[this]{
             rows[index]->value=float(control.getValue());
@@ -425,6 +443,17 @@
         commit(std::move(next),dst);
         drag=-1;
     }
+    Rectangle<int> removeBounds(int i) const {
+        auto box=rect(i);
+        return {box.getRight()-23,box.getY()+2,21,21};
+    }
+    void removeBlock(int i) {
+        if (!editable(i) || !rows[i]) return;
+        auto next=rows;
+        next[i].reset();
+        if (index==i) inspecting=false;
+        commit(std::move(next),index==i ? 0 : index);
+    }
     void pick(Point<int> point) {
         int i=hit(point);
         drag=-1;
@@ -438,6 +467,10 @@
             return;
         }
         if (rows[i]) {
+            if (editable(i) && removeBounds(i).contains(point)) {
+                removeBlock(i);
+                return;
+            }
             slot=-1;
             inspecting=true;
             refresh(i);
@@ -596,6 +629,16 @@
             if (enabled && g.clipRegionIntersects(box.expanded(9))) glow(g,outline,11,colour);
             g.setColour(colour.withAlpha(enabled ? 1.f : .53f));
             g.drawRoundedRectangle(outline,11,inspecting && i==index ? 3.f : 1.5f);
+            if (editable(i)) {
+                auto badge=removeBounds(i).toFloat().reduced(1);
+                g.setColour(Colour(0xff20242c));
+                g.fillEllipse(badge);
+                g.setColour(Colours::white);
+                auto cross=badge.reduced(6);
+                g.drawLine({cross.getTopLeft(),cross.getBottomRight()},1.6f);
+                g.drawLine({cross.getTopRight(),cross.getBottomLeft()},1.6f);
+                g.setColour(colour.withAlpha(enabled ? 1.f : .53f));
+            }
             Graphics::ScopedSaveState saved(g);
             g.setOrigin(box.getCentreX()-12,box.getCentreY()-12);
             icon(g,k);

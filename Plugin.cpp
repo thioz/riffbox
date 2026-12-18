@@ -154,10 +154,20 @@ struct Block {
                     error="Unreadable IR";
                     return;
                 }
+                // Match JUCE's energy target before resampling. With normalisation
+                // disabled the convolver compensates for the sample-rate ratio.
+                float energy=0;
+                for (int c=0;c<impulse.getNumChannels();++c) {
+                    auto* samples=impulse.getReadPointer(c);
+                    double sum=0;
+                    for (int i=0;i<impulse.getNumSamples();++i) sum+=double(samples[i])*samples[i];
+                    energy=jmax(energy,float(sum));
+                }
+                if (energy>=1.e-8f) impulse.applyGain(.125f/std::sqrt(energy));
                 using C=dsp::Convolution;
                 ir=std::make_unique<C>();
                 ir->loadImpulseResponse(std::move(impulse),reader->sampleRate,
-                    C::Stereo::yes,C::Trim::no,C::Normalise::yes);
+                    C::Stereo::yes,C::Trim::no,C::Normalise::no);
                 ir->prepare(spec);
                 hp.setType(dsp::StateVariableTPTFilterType::highpass);
                 lp.setType(dsp::StateVariableTPTFilterType::lowpass);

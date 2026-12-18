@@ -80,8 +80,15 @@ int main() {
     clickGrid(285,140,2);
     if (halo(285,114)!=active) return 17;
     clickGrid(179,200);
+    auto* header=dynamic_cast<juce::TextButton*>(editor->getComponentAt(95,133));
+    auto* drive=dynamic_cast<juce::TextButton*>(editor->getComponentAt(95,165));
+    if (!header || !drive || drive->getButtonText()!="DRIVE" || header->getToggleState()) return 37;
+    header->setToggleState(true,juce::sendNotificationSync);
     auto* choice=dynamic_cast<juce::TextButton*>(editor->getComponentAt(95,165));
     if (!snapshot("drawer") || !choice || choice->getButtonText()!="NAM") return 9;
+    header->setToggleState(false,juce::sendNotificationSync);
+    if (choice->isVisible() || editor->getComponentAt(95,165)!=drive) return 38;
+    header->setToggleState(true,juce::sendNotificationSync);
     choice->onClick();
     auto* close=dynamic_cast<juce::TextButton*>(editor->getComponentAt(1056,368));
     if (!close || !snapshot("amp")) return 10;
@@ -91,6 +98,10 @@ int main() {
     if (!close->isVisible()) return 12;
     clickGrid(179,258);
     if (close->isVisible()) return 13;
+    clickGrid(204,175);
+    processor->getStateInformation(data);
+    auto removed=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
+    if (!removed || removed->getNumChildElements()!=4) return 39;
     editor.reset();
 
     // A mono 16-bit WAV with its only nonzero tap at sample 8.
@@ -164,6 +175,19 @@ int main() {
     buffer.setSample(0,0,1);
     processor->processBlock(buffer,midi);
     if (std::abs(buffer.getSample(0,0)-.5f)>.001f || std::abs(buffer.getSample(0,8)-unity*.5f)>.001f) return 30;
+    float reference=0;
+    for (int power=0;power<=3;++power) {
+        state.setAttribute("stages",power);
+        juce::AudioProcessor::copyXmlToBinary(state,data);
+        processor->setStateInformation(data.getData(),int(data.getSize()));
+        float rms=toneLevel(1500);
+        if (!power) reference=rms;
+        if (!(reference>0 && std::abs(rms/reference-1)<.01f)) {
+            std::cerr << "Cabinet RMS at " << (1<<power) << "x: " << rms << " vs " << reference << std::endl;
+            return 40;
+        }
+    }
+    state.setAttribute("stages",0);
     state.setAttribute("layout","fsss");
     insert(2,11,-6);
     state.getChildElement(1)->setAttribute("file",impulse.getFile().getFullPathName());

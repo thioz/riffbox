@@ -1,5 +1,11 @@
 ﻿# Riffbox changelog
 
+## 1.3.0
+
+- Stabilized Cabinet IR output level across oversampling settings.
+- Added square drawer rows and collapsible categories with icons. All categories start collapsed.
+- Added an X to remove effects directly from the routing grid.
+
 ## 0.2.1
 
 - Added 12 dB/octave high-pass and low-pass filters to Cabinet IR, initially off and 20 kHz respectively.
