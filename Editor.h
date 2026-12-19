@@ -57,8 +57,10 @@
     Slider* selectedLevel=nullptr;
     float levels[2]{-90,-90};
     void timerCallback() override {
+        if (tunerPopup.isVisible()) tunerPopup.update(p.tuner.frequency());
         for (int i=0;i<2;++i)
             levels[i]=jmax(levels[i]-1.2f,Decibels::gainToDecibels(p.peaks[i].exchange(0),-90.f));
+        if (p.tuner.mode.load()==Tuner::muted) levels[1]=-90;
         repaint(145,0,getWidth()-310,65);
     }
     Processor& p;
@@ -250,6 +252,112 @@
                       findColour(ToggleButton::tickColourId));
         }
     } closePanel, closeDrawer;
+    struct ForkButton : TextButton {
+        ForkButton() : TextButton("Tuner") {}
+        void paintButton(Graphics& g,bool over,bool down) override {
+            buttonFace(g,getLocalBounds().toFloat(),6,over,down || getToggleState());
+            g.setColour(getToggleState() || over ? findColour(ToggleButton::tickColourId) : Colours::white);
+            Path fork;
+            fork.startNewSubPath(12,6);
+            fork.lineTo(12,14);
+            fork.cubicTo(12,20,22,20,22,14);
+            fork.lineTo(22,6);
+            g.strokePath(fork,PathStrokeType(2.2f,PathStrokeType::curved,PathStrokeType::rounded));
+            g.drawLine(17,18,17,24,2.2f);
+            g.fillEllipse(15,22,4,4);
+        }
+    } tunerButton;
+    struct TunerPopup : Component {
+        Editor& owner;
+        CloseButton close;
+        ToggleButton mute{"Mute"};
+        String note;
+        double hz=0, cents=0, phase=0;
+        Colour colour;
+        explicit TunerPopup(Editor& e) : owner(e) {
+            addAndMakeVisible(close);
+            addAndMakeVisible(mute);
+            close.onClick=[this]{ owner.showTuner(false); };
+            mute.onClick=[this]{ owner.p.tuner.mode=mute.getToggleState() ? Tuner::muted : Tuner::monitoring; };
+        }
+        Rectangle<int> card() const { return getLocalBounds().withSizeKeepingCentre(504,326); }
+        void resized() override {
+            auto box=card();
+            close.setBounds(box.getRight()-46,box.getY()+12,32,30);
+            mute.setBounds(box.getX()+24,box.getBottom()-52,106,32);
+        }
+        void mouseDown(const MouseEvent& e) override {
+            if (!card().contains(e.getPosition())) owner.showTuner(false);
+        }
+        void update(double frequency) {
+            hz=frequency;
+            if (hz>0) {
+                static constexpr const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+                double pitch=69+12*std::log2(hz/440);
+                int midi=roundToInt(pitch);
+                note=String(names[midi%12])+String(midi/12-1);
+                cents=100*(pitch-midi);
+                double error=std::abs(cents);
+                colour=Colour(error<=3 ? 0xff52e99b : error<=10 ? 0xffffa338 : 0xffff575f);
+                if (error>.5) phase+=jlimit(-.16,.16,cents/160);
+                phase-=std::floor(phase);
+            } else {
+                note="--";
+                cents=phase=0;
+                colour=Colour(0xff71808e);
+            }
+            setName(hz>0 ? note+" "+String(cents,1)+" cents" : "Play a note");
+            repaint();
+        }
+        void paint(Graphics& g) override {
+            g.fillAll(Colours::black.withAlpha(.65f));
+            auto box=card();
+            g.setOrigin(box.getPosition());
+            auto frame=box.withZeroOrigin().toFloat();
+            g.setColour(Colour(0xff161a21));
+            g.fillRoundedRectangle(frame,14);
+            g.setColour(Colour(0xff424a55));
+            g.drawRoundedRectangle(frame,14,1);
+            auto label=[&](String s,float size,Colour ink,int x,int y,int w,int h,Justification align) {
+                g.setColour(ink);
+                g.setFont(owner.uiFont(size));
+                smoothText(g,s,x,y,w,h,align);
+            };
+            Colour dim(0xffadb7c5);
+            label("STROBE TUNER",15,dim,24,13,220,28,Justification::centredLeft);
+            label(note,75,colour,24,46,456,76,Justification::centred);
+            label(hz>0 ? String(hz,2)+" Hz" : "Play a note",17,dim,24,120,456,24,Justification::centred);
+            g.setColour(Colour(0xff090c11));
+            g.fillRoundedRectangle(24,158,456,76,7);
+            {
+                Graphics::ScopedSaveState save(g);
+                g.reduceClipRegion(32,165,440,62);
+                for (int row=0;row<3;++row) {
+                    float spacing=float(22<<row);
+                    g.setColour(colour.withAlpha(hz>0 ? .9f : .22f));
+                    for (int i=-12;i<=12;++i)
+                        g.fillRect(252.f+(i+float(phase)-.25f)*spacing,166.f+row*21,spacing*.5f,18.f);
+                }
+            }
+            g.setColour(Colours::white);
+            g.drawLine(252,152,252,239,2);
+            label("FLAT",13,dim,25,237,80,24,Justification::centredLeft);
+            label("SHARP",13,dim,398,237,80,24,Justification::centredRight);
+            if (hz>0) label((cents>=.05 ? String("+") : String())+String(std::abs(cents)<.05 ? 0. : cents,1)+" cents",
+                            18,colour,130,238,244,26,Justification::centred);
+            label("A4 = 440 Hz",15,dim,310,274,170,32,Justification::centredRight);
+        }
+    } tunerPopup{*this};
+    void showTuner(bool open) {
+        if (open) {
+            p.tuner.reset();
+            tunerPopup.update(0);
+            tunerPopup.mute.setToggleState(true,dontSendNotification);
+        }
+        p.tuner.mode=open ? Tuner::muted : Tuner::closed;
+        tunerButton.setToggleState(open,dontSendNotification);
+        tunerPopup.setVisible(open);
+    }
     int slot=-1;
     bool inspecting=false;
     Viewport routing, inspector;
@@ -440,6 +548,9 @@
             if (selectedLevel) selectedLevel->setValue(control.getValue(),dontSendNotification);
         };
         load.onClick=[this]{ choose(); };
+        addAndMakeVisible(tunerButton);
+        tunerButton.onClick=[this]{ showTuner(!tunerPopup.isVisible()); };
+        addChildComponent(tunerPopup);
 
 
         setSize(1100,620);
@@ -447,7 +558,13 @@
         startTimerHz(30);
         refresh(0);
     }
-    ~Editor() override { stopTimer(); files.setModel(nullptr); p.removeChangeListener(this); setLookAndFeel(nullptr); }
+    ~Editor() override {
+        stopTimer();
+        p.tuner.mode=Tuner::closed;
+        files.setModel(nullptr);
+        p.removeChangeListener(this);
+        setLookAndFeel(nullptr);
+    }
     void dismiss() {
         inspecting=false;
         drawer.setVisible(false);
@@ -462,6 +579,8 @@
     void resized() override {
         int w=getWidth(), h=getHeight();
         inputMode.setBounds(148,18,86,30);
+        tunerButton.setBounds(242,18,34,30);
+        tunerPopup.setBounds(0,66,w,h-66);
         quality.setBounds(w-184,18,66,30);
         extend.setBounds(w-108,18,98,30);
         bool open=drawer.isVisible();
@@ -830,12 +949,12 @@
         g.setColour(Colour(0xffadb7c5));
         g.setFont(uiFont(13.f));
         smoothText(g,JucePlugin_VersionString,109,20,37,30,Justification::centredLeft);
-        int span=(w-512)/2;
+        int span=(w-554)/2;
         int step=jlimit(7,13,(span-35)/10);
         bool showDb=span>=232;
         constexpr float thresholds[]={-60,-48,-36,-24,-18,-12,-9,-6,-3,0};
         for (int i=0;i<2;++i) {
-            int x=242+i*span+(span-32-step*10-(showDb ? 70 : 0))/2;
+            int x=284+i*span+(span-32-step*10-(showDb ? 70 : 0))/2;
             g.setColour(Colours::lightgrey);
             smoothText(g,i ? "OUT" : "IN",x,18,28,30,Justification::centredLeft);
             if (showDb)
@@ -1036,6 +1155,10 @@
 };
 struct ScaledEditor : AudioProcessorEditor {
     Editor content;
+    void visibilityChanged() override {
+        AudioProcessorEditor::visibilityChanged();
+        if (!isVisible() && content.tunerPopup.isVisible()) content.showTuner(false);
+    }
     explicit ScaledEditor(Processor& proc) : AudioProcessorEditor(proc),content(proc) {
         addAndMakeVisible(content);
         setResizable(true,true);

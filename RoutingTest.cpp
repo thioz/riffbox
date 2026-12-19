@@ -473,6 +473,63 @@ int main() {
         if (kind==1 && recalled->getChildElement(1)->getIntAttribute("pan")!=-35) return failure(65,__LINE__);
     }
     for (auto name : {"a.wav","b.wav","a.nam","b.nam"}) dir.getChildFile(name).deleteFile();
+    state.deleteAllChildElements();
+    restore();
+    editor.reset(processor->createEditor());
+    editor->setVisible(true);
+    auto* fork=dynamic_cast<juce::TextButton*>(editor->getComponentAt(259,33));
+    if (!fork || fork->getButtonText()!="Tuner") return failure(66,__LINE__);
+    fork->onClick();
+    auto* mute=dynamic_cast<juce::ToggleButton*>(editor->getComponentAt(370,470));
+    auto* closeTuner=dynamic_cast<juce::TextButton*>(editor->getComponentAt(772,207));
+    if (!mute || !closeTuner || !mute->getToggleState()) return failure(67,__LINE__);
+    auto tone=[&](double rate,double hz) {
+        float peak=0;
+        for (int j=0;j*1024<rate*.2;++j) {
+            buffer.clear();
+            for (int i=0;i<1024;++i)
+                buffer.setSample(1,i,.4f*float(std::sin(juce::MathConstants<double>::twoPi*hz*(j*1024+i)/rate)));
+            processor->processBlock(buffer,midi);
+            peak=std::max(peak,buffer.getMagnitude(0,1024));
+        }
+        return peak;
+    };
+    for (auto rate : {44100.,96000.,48000.}) {
+        processor->prepareToPlay(rate,1024);
+        for (int cents : {-22,7,0}) {
+            double base=rate==44100 ? 82.406889 : rate==96000 ? 440 : 110;
+            if (tone(rate,base*std::exp2(cents/1200.))!=0) return failure(68,__LINE__);
+            auto* popup=mute->getParentComponent();
+            auto previous=popup->getName();
+            // Wait for the next distinct reading even on a busy CI runner.
+            for (int attempt=0;attempt<100 && popup->getName()==previous;++attempt) {
+                juce::Thread::sleep(10);
+                juce::Timer::callPendingTimersSynchronously();
+            }
+            auto reading=popup->getName();
+            if (!reading.startsWith(rate==44100 ? "E2 " : rate==96000 ? "A4 " : "A2 ")
+                || std::abs(reading.fromFirstOccurrenceOf(" ",false,false).getDoubleValue()-cents)>.5) {
+                std::cerr << "Tuner at " << rate << " Hz: " << reading << ", expected " << cents << " cents\n";
+                return failure(69,__LINE__);
+            }
+            if (rate==48000 && !snapshot(cents<0 ? "flat" : cents>0 ? "sharp" : "tuner")) return failure(70,__LINE__);
+        }
+    }
+    mute->setToggleState(false,juce::sendNotificationSync);
+    if (tone(48000,440)<.39f) return failure(71,__LINE__);
+    closeTuner->onClick();
+    fork->onClick();
+    if (!mute->getToggleState() || tone(48000,440)!=0) return failure(72,__LINE__);
+    closeTuner->onClick();
+    if (tone(48000,440)<.39f) return failure(73,__LINE__);
+    fork->onClick();
+    editor->setVisible(false);
+    if (tone(48000,440)<.39f) return failure(75,__LINE__);
+    editor->setVisible(true);
+    fork->onClick();
+    if (tone(48000,440)!=0) return failure(76,__LINE__);
+    editor.reset();
+    if (tone(48000,440)<.39f) return failure(74,__LINE__);
     processor->releaseResources();
     std::cout << "Parallel delays, gain, stereo isolation, session restore and editor rendering passed.\n";
 }

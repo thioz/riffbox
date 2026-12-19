@@ -1,5 +1,10 @@
 ﻿# Riffbox changelog
 
+## 1.8.0
+
+- Added a chromatic strobe tuner beside the input selector. It reads the clean input and shows the nearest note, frequency and cents.
+- Opening the tuner mutes the output. Use the popup's Mute toggle to listen while tuning, or close the tuner to restore output.
+
 ## 1.7.5
 
 - Added a centered Pan knob to each NAM block. Double-click to reset it.

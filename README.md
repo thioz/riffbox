@@ -28,6 +28,12 @@ The script also builds RiffboxRoutingTest and runs CTest. It checks the parallel
 
     build\local\Riffbox_artefacts\Release\VST3\Riffbox.vst3
 
+## Strobe tuner
+
+Click the tuning fork beside Stereo/Mono and play one note at a time. The tuner reads the clean input before effects and uses A4 = 440 Hz. The bars drift left when flat and right when sharp, slowing to a stop at the target. Green means within 3 cents, orange means more than 3 and up to 10 cents, and red means farther out.
+
+The output starts muted each time the tuner opens. Clear **Mute** in the lower-left corner to listen while tuning. Close the popup with the X, the tuning fork or a click outside the card to restore normal output.
+
 ## Routing and editing
 
 - Stereo is the default. Mono averages left and right before the chain. A single-channel host input feeds both sides at full level.

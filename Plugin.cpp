@@ -7,6 +7,7 @@
 namespace rb {
 using namespace juce;
 #include "Effects.h"
+#include "Tuner.h"
 
 struct Block {
     int k;
@@ -341,6 +342,7 @@ struct Chain : std::vector<Node> {
     bool operator==(const Chain&) const = default;
 };
 struct Processor : AudioProcessor, ChangeBroadcaster {
+    Tuner tuner;
     std::atomic<float> peaks[2]{};
     void measure(int side,const AudioBuffer<float>& buffer) {
         float peak=buffer.getMagnitude(0,buffer.getNumSamples());
@@ -429,6 +431,7 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
     void prepareToPlay(double sr,int) override {
         const ScopedLock lock(edit);
         hostRate=sr;
+        tuner.reset(sr);
         configure(chain,stages,mono.load());
     }
     void processBlock(AudioBuffer<float>& buffer,MidiBuffer&) override {
@@ -442,8 +445,13 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
         }
         if (fold || getTotalNumInputChannels()==1) buffer.copyFrom(1,0,buffer,0,0,n);
         measure(0,buffer);
+        auto mode=tuner.mode.load();
+        if (mode!=Tuner::closed) tuner.push(buffer);
         SpinLock::ScopedTryLockType lock(render);
-        if (!lock.isLocked()) return;
+        if (!lock.isLocked()) {
+            if (mode==Tuner::muted) buffer.clear();
+            return;
+        }
         dsp::AudioBlock<float> audio(buffer);
         for (int pos=0;pos<n;pos+=512) {
             auto chunk=audio.getSubBlock(size_t(pos),size_t(jmin(512,n-pos)));
@@ -452,6 +460,7 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
                 sampler->processSamplesDown(chunk);
             } else processChain(chunk);
         }
+        if (mode==Tuner::muted) buffer.clear();
         measure(1,buffer);
     }
     void processChain(dsp::AudioBlock<float> audio) {
