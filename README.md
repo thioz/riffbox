@@ -2,6 +2,8 @@
 
 A stereo VST3 guitar processor with a serial chain with independent parallel forks.
 
+Guitar amps are based on Neural Amp Modeler by Steven Atkinson (https://github.com/sdatkinson/neural-amp-modeler)
+
 ## Release packages
 
 Download `Riffbox-<version>-Windows-x64.zip` for Windows or `Riffbox-<version>-macOS-arm64.zip` for Apple Silicon. Each ZIP contains the complete `Riffbox.vst3` bundle, changelog and font license.
@@ -42,15 +44,17 @@ The output starts muted each time the tuner opens. Clear **Mute** in the lower-l
 - Click blank grid space or the panel's upper-right close button to dismiss the parameters.
 
 - Drag the lower-right corner to scale the editor from 75% to 200%.
-- Click a + to assign an effect. Drag an occupied slot to move it or swap with another block. Add column extends the grid. The chain runs left to right.
+- Click a + to assign an effect. Drag an occupied slot to move it or swap with another block. To insert an existing block or a library effect, drop it on the mint line between blocks. Following effects shift right within the lane. Riffbox adds a column if needed.
+- DRIVE includes ElHefe SD1 and MuchTone OCD with Drive, Tone and Level knobs. Clean Boost adds up to 24 dB of gain without clipping inside the pedal.
+- The NAM and IR browsers remember their own last successfully loaded folders across sessions.
 - Click the fork before a slot to split it into two parallel blocks. The branches receive the same input and rejoin at 50/50 immediately after the column. Empty branches pass dry audio. Click the fork again to put the two blocks in series, upper first. Earlier multi-column splits stay connected until collapsed.
 - Cabinet IR is fully wet. Its high-pass defaults to 0 Hz (off) and its low-pass to 20 kHz. Double-click either cutoff knob to reset it. Drag its upper-left Level knob or use Level in the parameter panel. The range is mute at -60 dB through +18 dB, with 0 dB at unity. Old Mix settings retain the wet level and lose the dry contribution. A 0% mix loads bypassed.
-- Input and Output stay fixed. Select either for its gain knob. Click the X in the upper-right corner of an effect to clear its slot. Select a block to edit, bypass or load files in the bottom inspector. Resize the window or scroll the inspector to reach hidden controls.
+- Input and Output stay fixed. Select either for its gain knob. Click the X in the upper-right corner of an effect to clear its slot. Select a block to edit or load files in the bottom inspector. Resize the window or scroll the inspector to reach hidden controls.
 - Drag one .nam file onto a NAM block, or a WAV, AIFF or FLAC impulse onto a Cabinet IR block. The matching block glows mint. You can also drop the file on the block's open inspector.
-- After loading a NAM or Cabinet IR, double-click a matching file under the current folder heading to audition it. The current file appears in mint. Switching keeps gain, pan, EQ, filters and bypass settings. Each new NAM starts in Full mode.
+- After loading a NAM or Cabinet IR, double-click a matching file under the current folder heading to audition it. The current file appears in mint. Load file sits above the browser. The adjacent panel shows NAM architecture, version and available capture details, or IR format, channels, sample rate, bit depth and length. Switching keeps gain, pan, EQ, filters and bypass settings. Each new NAM starts in Full mode.
 - NAM Pan adjusts stereo balance after the model and EQ. Center preserves both channels at unity. Turning left attenuates the right channel and vice versa. Double-click to return to center.
 - Every reverb and delay has Mix from 0% dry-only to 100% wet-only. Delays also have Time in milliseconds and Feedback in percent. Double-click delay Mix to restore the original 38% echo level. Above 38%, the dry signal fades as the echo gets louder.
-- NAM accepts pedal, amplifier and full-rig .nam captures. For captures with selectable sizes, click the Full/Lite toggle below Load file to switch modes. Full is the default. Fixed-size models keep their native size. The selected mode is saved per block. Rate conversion is automatic. Gain feeds the model and Bass, Mid and Treble shape its output. Double-click an occupied block to toggle bypass. The fixed meters show peak dBFS across both channels. Cabinet accepts mono or stereo WAV, AIFF or FLAC impulses up to one million frames. Sessions store absolute file paths. Missing or incompatible files pass audio through and show a warning when selected.
+- NAM accepts pedal, amplifier and full-rig .nam captures. For captures with selectable sizes, click the Full/Lite toggle below the model details to switch modes. Full is the default. Fixed-size models keep their native size. The selected mode is saved per block. Rate conversion is automatic. Gain feeds the model and Bass, Mid and Treble shape its output. Double-click an occupied block to toggle bypass. The fixed meters show peak dBFS across both channels. Cabinet accepts mono or stereo WAV, AIFF or FLAC impulses up to one million frames. Sessions store absolute file paths. Missing or incompatible files pass audio through and show a warning when selected.
 
 ## Limits
 

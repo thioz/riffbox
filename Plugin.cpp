@@ -9,6 +9,60 @@ using namespace juce;
 #include "Effects.h"
 #include "Tuner.h"
 
+struct Doubler {
+    std::atomic<bool> enabled{false};
+    std::vector<float> history;
+    SmoothedValue<float> mix, delay, level;
+    Random random{190};
+    int write=0, remaining=0;
+    double rate=0;
+
+    void prepare(double sr) {
+        rate=sr;
+        history.assign(size_t(sr*.04)+2,0.f);
+        write=remaining=0;
+        mix.reset(sr,.015);
+        mix.setCurrentAndTargetValue(enabled.load() ? 1.f : 0.f);
+        delay.setCurrentAndTargetValue(float(sr*.019));
+        level.setCurrentAndTargetValue(.95f);
+    }
+
+    void process(AudioBuffer<float>& audio) {
+        mix.setTargetValue(enabled.load() ? 1.f : 0.f);
+        auto* left=audio.getWritePointer(0);
+        auto* right=audio.getWritePointer(1);
+        const int size=int(history.size());
+        for (int i=0;i<audio.getNumSamples();++i) {
+            const float mid=.5f*(left[i]+right[i]);
+            history[write]=mid;
+            const int current=write;
+            if (++write==size) write=0;
+            const float wet=mix.getNextValue();
+            if (wet==0) continue;
+
+            // A wandering fractional delay gives the second take small pitch
+            // and timing differences without a repeating chorus cycle.
+            if (remaining==0) {
+                remaining=roundToInt(rate*(.35+.4*random.nextFloat()));
+                delay.reset(remaining);
+                level.reset(remaining);
+                delay.setTargetValue(float(rate*(.017+.004*random.nextFloat())));
+                level.setTargetValue(.9f+.1f*random.nextFloat());
+            }
+            --remaining;
+            const float samples=delay.getNextValue();
+            int a=current-int(samples);
+            if (a<0) a+=size;
+            const int b=a==0 ? size-1 : a-1;
+            float take=history[a]+(samples-int(samples))*(history[b]-history[a]);
+            // Keep some of the original stereo ambience around both takes.
+            float side=.25f*(left[i]-right[i]);
+            left[i]+=wet*(mid+side-left[i]);
+            right[i]+=wet*(take*level.getNextValue()-side-right[i]);
+        }
+    }
+};
+
 struct Block {
     int k;
     std::atomic<float> bands[10]{}, q{1};
@@ -17,6 +71,7 @@ struct Block {
     bool isVerb() const { return (k>=Spring && k<=Hall) || k==Room || k==Plate; }
     bool isDelay() const { return k==Digital || k==Ping || k==Slap || k==Tape; }
     String path, error;
+    StringArray details;
     bool lite=false, switchable=false;
     static void runModel(nam::DSP& model,float* in,float* out,int n) {
         model.process(&in,&out,n);
@@ -26,7 +81,7 @@ struct Block {
     SmoothedValue<float> balance;
     std::atomic<bool> bypass{false};
     std::unique_ptr<nam::DSP> models[2];
-    bool drive() const { return k==Klon || k==Screamer || k==TS9; }
+    bool drive() const { return k==Klon || k==Screamer || k==TS9 || k==SD1 || k==OCD; }
     double ratio=1;
     struct Converter {
         double fraction=0;
@@ -82,6 +137,7 @@ struct Block {
         head = 0;
         phase = 0;
         error.clear();
+        details.clear();
         dsp::ProcessSpec spec{sr,512,2};
         wet.setSize(2,512);
         if (isDelay() || isVerb() || k==Pitch) {
@@ -122,10 +178,12 @@ struct Block {
         }
         try {
             if (k==Amp) {
+                nam::dspData config;
                 for (auto& m : models) {
                     nam::DspLoadOptions options;
                     options.prewarm=false;
-                    m=nam::get_dsp(std::filesystem::u8path(path.toStdString()),options);
+                    m=(&m==&models[0]) ? nam::get_dsp(std::filesystem::u8path(path.toStdString()),config,options)
+                                       : nam::get_dsp(config,options);
                     if (!m) { error="Unsupported NAM"; return; }
                     if (m->NumInputChannels()!=1 || m->NumOutputChannels()!=1) {
                         error="Expected a mono NAM capture";
@@ -141,6 +199,17 @@ struct Block {
                     m->Reset(modelRate,int(std::ceil(512*ratio))+1);
                     if (slim) slim->SetSlimmableSize(lite ? 0.0 : 1.0);
                 }
+                details.add(String(config.architecture));
+                details.add("NAM v"+String(config.version));
+                if (config.expected_sample_rate>0)
+                    details.add(String(config.expected_sample_rate,0)+" Hz");
+                for (auto key : {"gear_make","gear_model","modeled_by"}) {
+                    auto field=config.metadata.find(key);
+                    if (field!=config.metadata.end() && field->is_string()) {
+                        auto value=String(field->get<std::string>()).trim();
+                        if (value.isNotEmpty()) details.add(value);
+                    }
+                }
                 for (auto& converter:converters) {
                     converter={};
                     converter.input.resize(size_t(std::ceil(512*ratio))+1);
@@ -155,6 +224,11 @@ struct Block {
                     error="Invalid or long IR";
                     return;
                 }
+                details.add(reader->getFormatName()+"  /  "+(reader->numChannels==1 ? "Mono" : "Stereo"));
+                details.add(String(reader->sampleRate,0)+" Hz");
+                details.add(String(int(reader->bitsPerSample))+"-bit"+(reader->usesFloatingPointData ? " float" : ""));
+                details.add(String(reader->lengthInSamples)+" frames");
+                details.add(String(1000.0*reader->lengthInSamples/reader->sampleRate,2)+" ms");
                 AudioBuffer<float> impulse(int(reader->numChannels),int(reader->lengthInSamples));
                 if (!reader->read(&impulse,0,impulse.getNumSamples(),0,true,true)) {
                     error="Unreadable IR";
@@ -235,14 +309,14 @@ struct Block {
                     r[i]*=1.f+jmin(0.f,position);
                 }
                 return;
-            case Output: case Input: audio.multiplyBy(Decibels::decibelsToGain(v)); return;
+            case Output: case Input: case Boost: audio.multiplyBy(Decibels::decibelsToGain(v)); return;
             case Gate: gate.setRelease(amount); gate.setThreshold(v); gate.process(ctx); return;
             case Parametric: filters[0].apply(audio,rate,v,amount,q.load()); return;
             case Graphic:
                 for (int i=0;i<10;++i) filters[i].apply(audio,rate,centres[i],bands[i].load(),1.414);
                 return;
             case Solid: case Fet: stage.compress(audio,k==Fet,v,amount,rate); return;
-            case Klon: case Screamer: case TS9:
+            case Klon: case Screamer: case TS9: case SD1: case OCD:
                 stage.drive(audio,k,v,amount,rate);
                 audio.multiplyBy(Decibels::decibelsToGain(bands[0].load(),-60.f));
                 return;
@@ -370,6 +444,7 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
     }
     double rate=48000, hostRate=48000;
     std::atomic<bool> mono{false};
+    Doubler doubler;
     int stages=0;
     using Sampler=dsp::Oversampling<float>;
     std::unique_ptr<Sampler> sampler;
@@ -432,6 +507,7 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
         const ScopedLock lock(edit);
         hostRate=sr;
         tuner.reset(sr);
+        doubler.prepare(sr);
         configure(chain,stages,mono.load());
     }
     void processBlock(AudioBuffer<float>& buffer,MidiBuffer&) override {
@@ -460,6 +536,7 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
                 sampler->processSamplesDown(chunk);
             } else processChain(chunk);
         }
+        doubler.process(buffer);
         if (mode==Tuner::muted) buffer.clear();
         measure(1,buffer);
     }
@@ -485,6 +562,7 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
         const ScopedLock lock(edit);
         XmlElement xml("Riffbox");
         xml.setAttribute("mono",int(mono.load()));
+        xml.setAttribute("doubler",int(doubler.enabled.load()));
         xml.setAttribute("stages",stages);
         xml.setAttribute("columns",int(chain.size()/2)-1);
         xml.setAttribute("layout",String(chain.layout));
@@ -563,6 +641,7 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
             if (first>=0)
                 for (int i=first;i<=last;i+=2) next.layout[i/2]=i==first ? 'f' : 'c';
         }
+        doubler.enabled=xml->getBoolAttribute("doubler");
         configure(std::move(next),jlimit(0,3,xml->getIntAttribute("stages")),xml->getBoolAttribute("mono"));
     }
     void releaseResources() override {}

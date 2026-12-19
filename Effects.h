@@ -1,7 +1,7 @@
 ﻿// IDs are persisted in DAW sessions. Append new kinds after the existing ones.
 enum Kind { Input, Amp, Digital, Ping, Spring, Shimmer, Hall, Gate, Phaser, Pitch,
     Chorus, Cab, Output, Flanger, Tremolo, Solid, Fet, Parametric, Graphic,
-    Screamer, Klon, TS9, Slap, Tape, Plate, Room, Count };
+    Screamer, Klon, TS9, Slap, Tape, Plate, Room, SD1, OCD, Boost, Count };
 
 struct Effect {
     const char *name, *unit;
@@ -35,7 +35,10 @@ constexpr Effect effects[] = {
     {"Slapback","Time ms",35,200,90,"Feedback %",8,0,95},
     {"Tape delay","Time ms",30,1500,380,"Feedback %",45,0,95},
     {"Plate","Mix %",0,100,28,"Room %",68},
-    {"Room","Mix %",0,100,24,"Room %",27}
+    {"Room","Mix %",0,100,24,"Room %",27},
+    {"ElHefe SD1","Drive %",0,100,35,"Tone %",50},
+    {"MuchTone OCD","Drive %",0,100,35,"Tone %",50},
+    {"Clean Boost","Boost dB",0,24,6}
 };
 static_assert(std::size(effects)==Count);
 constexpr float centres[]={31.25f,62.5f,125,250,500,1000,2000,4000,8000,16000};
@@ -62,11 +65,12 @@ struct Peak {
 };
 
 struct ColourStage {
-    float bass[2]{}, tone[2]{}, envelope=0;
+    float bass[2]{}, tone[2]{}, dc[2]{}, envelope=0;
     void drive(dsp::AudioBlock<float> audio,int kind,float gain,float colour,double sr) {
         auto pole=[sr](double hz){ return float(1-std::exp(-MathConstants<double>::twoPi*hz/sr)); };
-        float hp=pole(kind==Klon ? 320 : kind==TS9 ? 720 : 620);
-        float lp=pole(850+colour*(kind==TS9 ? 40 : 55));
+        float hp=pole(kind==Klon ? 320 : kind==TS9 ? 720 : kind==SD1 ? 780 : kind==OCD ? 125 : 620);
+        float lp=pole(kind==OCD ? 1300+colour*75 : 850+colour*(kind==TS9 ? 40 : 55));
+        float dcPole=pole(18);
         float amount=gain*.01f;
         for (int c=0;c<2;++c) {
             auto x=audio.getChannelPointer(c);
@@ -78,7 +82,17 @@ struct ColourStage {
                     y=(1-.7f*amount)*x[i]+(.15f+.5f*amount)*std::tanh(mid*(2+16*amount));
                 else if (kind==TS9)
                     y=.45f*std::tanh(mid*(4+42*amount))+.22f*bass[c];
-                else {
+                else if (kind==SD1) {
+                    // Unequal clipping thresholds and reduced bass in the driven path.
+                    float limit=mid>0 ? .56f : .31f;
+                    y=limit*std::tanh(mid*(2+28*amount)/limit)+.16f*x[i];
+                    dc[c]+=dcPole*(y-dc[c]);
+                    y-=dc[c];
+                } else if (kind==OCD) {
+                    // Wider bandwidth with a harder knee at higher drive.
+                    float u=(mid+.45f*bass[c])*(1.5f+24*amount*amount);
+                    y=.68f*jlimit(-1.f,1.f,u);
+                } else {
                     float u=mid*(3+26*amount);
                     y=.6f*u/(1+std::abs(u))+.3f*bass[c];
                 }

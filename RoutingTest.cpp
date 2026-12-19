@@ -147,6 +147,16 @@ int main() {
     auto added=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
     if (!added || added->getNumChildElements()!=5 || added->getChildElement(3)->getIntAttribute("slot")!=5
         || added->getChildElement(3)->getIntAttribute("kind")!=1 || !menu->isVisible()) return failure(58,__LINE__);
+    menu->onClick();
+    dragFromLibrary(456,140,false);
+    dragFromLibrary(456,140,true);
+    processor->getStateInformation(data);
+    auto shifted=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
+    if (shifted->getStringAttribute("layout")!="sfcss"
+        || shifted->getChildElement(1)->getIntAttribute("kind")!=1
+        || shifted->getChildElement(2)->getIntAttribute("slot")!=4
+        || shifted->getChildElement(3)->getIntAttribute("slot")!=5
+        || shifted->getChildElement(3)->getIntAttribute("kind")!=2) return failure(84,__LINE__);
     editor.reset();
 
     // A mono 16-bit WAV with its only nonzero tap at sample 8.
@@ -178,10 +188,10 @@ int main() {
     editor->setVisible(true);
     clickGrid(179,200);
     auto* overlay=dynamic_cast<juce::Slider*>(editor->getComponentAt(160,182));
-    auto* level=dynamic_cast<juce::Slider*>(editor->getComponentAt(530,480));
+    auto* level=dynamic_cast<juce::Slider*>(editor->getComponentAt(627,480));
     if (!overlay || !level) return failure(25, __LINE__);
-    auto* hp=dynamic_cast<juce::Slider*>(editor->getComponentAt(670,480));
-    auto* lp=dynamic_cast<juce::Slider*>(editor->getComponentAt(810,480));
+    auto* hp=dynamic_cast<juce::Slider*>(editor->getComponentAt(781,480));
+    auto* lp=dynamic_cast<juce::Slider*>(editor->getComponentAt(935,480));
     if (!hp || !lp || hp->getValue()!=0 || lp->getValue()!=20000) return failure(34, __LINE__);
     overlay->setValue(-6,juce::sendNotificationSync);
     // JUCE snaps to 0.01 dB steps. A fused multiply-add can round a step
@@ -332,7 +342,7 @@ int main() {
     editor.reset(processor->createEditor());
     editor->setVisible(true);
     clickGrid(179,200);
-    auto* selector=dynamic_cast<juce::ToggleButton*>(editor->getComponentAt(145,522));
+    auto* selector=dynamic_cast<juce::ToggleButton*>(editor->getComponentAt(430,558));
     if (!selector || selector->getToggleState()) return failure(19, __LINE__);
     auto renderCapture=[&] {
         juce::AudioBuffer<float> audio(2,1024);
@@ -414,15 +424,51 @@ int main() {
             if (mix ? !(tail>.0001f) : tail!=0) return failure(44,__LINE__);
         }
     }
+    for (int kind : {26,27,28}) {
+        state.deleteAllChildElements();
+        insert(1,kind,kind==28 ? 6 : 45);
+        restore();
+        buffer.clear();
+        for (int i=0;i<1024;++i) buffer.setSample(0,i,.1f*std::sin(.1f*i));
+        processor->processBlock(buffer,midi);
+        float peak=buffer.getMagnitude(0,0,1024);
+        if (!(peak>.01f && peak<1) || buffer.getMagnitude(1,0,1024)!=0
+            || (kind==28 && std::abs(peak-.1f*juce::Decibels::decibelsToGain(6.f))>.0001f))
+            return failure(85,__LINE__);
+    }
+    state.deleteAllChildElements();
+    insert(1,26,45);
+    insert(3,27,45);
+    insert(5,28,6);
+    restore();
+    editor.reset(processor->createEditor());
+    editor->setVisible(true);
+    clickGrid(179,200);
+    auto* volume=dynamic_cast<juce::Slider*>(editor->getComponentAt(810,480));
+    if (!volume || volume->getSliderStyle()!=juce::Slider::RotaryHorizontalVerticalDrag || !snapshot("drive"))
+        return failure(86,__LINE__);
+    auto* grid=editor->getComponentAt(391,200);
+    clickGrid(391,200);
+    auto now=juce::Time::getCurrentTime();
+    auto destination=grid->getLocalPoint(editor.get(),juce::Point<int>(232,200)).toFloat();
+    grid->mouseUp(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),
+        destination,juce::ModifierKeys::leftButtonModifier,1,0,0,0,0,grid,grid,now,{371,124},now,1,true));
+    processor->getStateInformation(data);
+    auto reordered=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
+    if (reordered->getChildElement(2)->getIntAttribute("kind")!=28
+        || reordered->getChildElement(3)->getIntAttribute("kind")!=27) return failure(87,__LINE__);
+    editor.reset();
     juce::TemporaryFile folder;
-    auto dir=folder.getFile();
-    if (dir.createDirectory().failed()) return failure(45,__LINE__);
+    auto root=folder.getFile();
+    auto modelsDir=root.getChildFile("models"), impulsesDir=root.getChildFile("impulses");
+    if (modelsDir.createDirectory().failed() || impulsesDir.createDirectory().failed()) return failure(45,__LINE__);
     for (auto name : {"a.wav","b.wav","a.nam","b.nam"}) {
         auto source=juce::String(name).endsWith(".wav") ? impulse.getFile()
             : juce::File(juce::String(NAM_EXAMPLES)+(name[0]=='a' ? "lstm.nam" : "wavenet.nam"));
-        if (!source.copyFileTo(dir.getChildFile(name))) return failure(46,__LINE__);
+        if (!source.copyFileTo((juce::String(name).endsWith(".wav") ? impulsesDir : modelsDir).getChildFile(name))) return failure(46,__LINE__);
     }
     for (int kind : {1,11}) {
+        auto dir=kind==1 ? modelsDir : impulsesDir;
         state.deleteAllChildElements();
         insert(1,kind,-3);
         auto path=[&](juce::String base) { return dir.getChildFile(base+(kind==1 ? ".nam" : ".wav")).getFullPathName(); };
@@ -430,7 +476,7 @@ int main() {
         editor.reset(processor->createEditor());
         editor->setVisible(true);
         auto* target=editor->getComponentAt(179,200)->findParentComponentOfClass<juce::FileDragAndDropTarget>();
-        juce::StringArray match{path("a")}, wrong{dir.getChildFile(kind==1 ? "b.wav" : "b.nam").getFullPathName()};
+        juce::StringArray match{path("a")}, wrong{(kind==1 ? impulsesDir : modelsDir).getChildFile(kind==1 ? "b.wav" : "b.nam").getFullPathName()};
         if (!target || !target->isInterestedInFileDrag(match) || target->isInterestedInFileDrag(wrong))
             return failure(59,__LINE__);
         target->fileDragEnter(match,179,200);
@@ -441,7 +487,12 @@ int main() {
         auto dropped=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
         if (dropped->getChildElement(1)->getStringAttribute("file")!=path("a")) return failure(60,__LINE__);
         if (kind==1) {
-            auto* pan=dynamic_cast<juce::Slider*>(editor->getComponentAt(950,480));
+            for (int x : {698,798,898}) {
+                auto* toneKnob=dynamic_cast<juce::Slider*>(editor->getComponentAt(x,480));
+                if (!toneKnob || toneKnob->getSliderStyle()!=juce::Slider::RotaryHorizontalVerticalDrag)
+                    return failure(82,__LINE__);
+            }
+            auto* pan=dynamic_cast<juce::Slider*>(editor->getComponentAt(998,480));
             if (!pan || pan->getValue()!=0) return failure(61,__LINE__);
             for (int position : {-100,100}) {
                 pan->setValue(position,juce::sendNotificationSync);
@@ -454,10 +505,13 @@ int main() {
             }
             pan->setValue(-35,juce::sendNotificationSync);
         }
-        auto* row=editor->getComponentAt(280,453);
+        auto* info=dynamic_cast<juce::Label*>(editor->getComponentAt(420,434));
+        if (!info || !info->getText().containsIgnoreCase(kind==1 ? "LSTM" : "mono"))
+            return failure(83,__LINE__);
+        auto* row=editor->getComponentAt(280,458);
         auto* list=row ? row->findParentComponentOfClass<juce::ListBox>() : nullptr;
         if (!list || list->getListBoxModel()->getNumRows()!=2) return failure(47,__LINE__);
-        clickGrid(280,453,2);
+        clickGrid(280,458,2);
         processor->getStateInformation(data);
         auto saved=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
         auto* block=saved->getChildElement(1);
@@ -472,11 +526,43 @@ int main() {
         auto recalled=juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()));
         if (kind==1 && recalled->getChildElement(1)->getIntAttribute("pan")!=-35) return failure(65,__LINE__);
     }
-    for (auto name : {"a.wav","b.wav","a.nam","b.nam"}) dir.getChildFile(name).deleteFile();
+    for (int kind : {1,11}) {
+        state.deleteAllChildElements();
+        insert(1,kind,0);
+        restore();
+        editor.reset(processor->createEditor());
+        editor->setVisible(true);
+        clickGrid(179,200);
+        auto* heading=dynamic_cast<juce::Label*>(editor->getComponentAt(200,406));
+        if (!heading || !heading->getText().endsWith(kind==1 ? "models" : "impulses"))
+            return failure(88,__LINE__);
+        editor.reset();
+    }
+    root.deleteRecursively();
     state.deleteAllChildElements();
     restore();
     editor.reset(processor->createEditor());
     editor->setVisible(true);
+    auto* doubler=dynamic_cast<juce::TextButton*>(editor->getComponentAt(808,33));
+    auto* inputSelector=dynamic_cast<juce::ComboBox*>(editor->getComponentAt(222,33));
+    if (!doubler || !inputSelector || doubler->getToggleState() || !inputSelector->isEnabled())
+        return failure(77,__LINE__);
+    doubler->setToggleState(true,juce::sendNotificationSync);
+    if (inputSelector->isEnabled()) return failure(78,__LINE__);
+    processor->getStateInformation(data);
+    processor->prepareToPlay(48000,1024);
+    buffer.clear();
+    for (int c=0;c<2;++c) buffer.setSample(c,0,1);
+    processor->processBlock(buffer,midi);
+    if (buffer.getSample(0,0)!=1 || buffer.getMagnitude(1,0,810)!=0
+        || buffer.getMagnitude(1,810,214)<.4f) return failure(79,__LINE__);
+    doubler->setToggleState(false,juce::sendNotificationSync);
+    if (!inputSelector->isEnabled()) return failure(80,__LINE__);
+    processor->setStateInformation(data.getData(),int(data.getSize()));
+    processor->getStateInformation(data);
+    if (!juce::AudioProcessor::getXmlFromBinary(data.getData(),int(data.getSize()))->getBoolAttribute("doubler"))
+        return failure(81,__LINE__);
+    restore();
     auto* fork=dynamic_cast<juce::TextButton*>(editor->getComponentAt(259,33));
     if (!fork || fork->getButtonText()!="Tuner") return failure(66,__LINE__);
     fork->onClick();

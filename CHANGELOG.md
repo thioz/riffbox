@@ -1,5 +1,18 @@
 ﻿# Riffbox changelog
 
+## 2.0.0
+
+- Made the NAM and Cabinet IR knobs smaller and replaced the NAM Bass, Mid and Treble sliders with knobs.
+- Moved Load file above the browser and added model or impulse details beside it. The browser highlights the current file.
+- Replaced the remaining parameter sliders with knobs and removed all inspector bypass buttons. Double-click a block to toggle bypass.
+- Drop an effect between blocks to insert it and shift the following effects right.
+- Added ElHefe SD1, MuchTone OCD and Clean Boost pedals.
+- NAM and IR browsers remember separate folders across sessions.
+
+## 1.9.0
+
+- Added a Doubler beside the output meter. Click the interlocking circles to simulate a second guitar take in stereo. It defaults to off and locks the current input selection while active.
+
 ## 1.8.0
 
 - Added a chromatic strobe tuner beside the input selector. It reads the clean input and shows the nearest note, frequency and cents.

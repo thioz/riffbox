@@ -7,7 +7,7 @@
         return Colour(k==Amp ? 0xffff912e : k==Cab ? 0xffff525b :
             block.isDelay() ? 0xff459bff : k==Pitch ? 0xffffd945 :
             block.isVerb() ? 0xff45dc88 : k==Graphic || k==Parametric ? 0xffb277ff :
-            k>=Screamer && k<=TS9 ? 0xffff89b5 :
+            block.drive() || k==Boost ? 0xffff89b5 :
             k==Solid || k==Fet || k==Gate ? 0xffbdcedd :
             k==Input || k==Output ? Colours::lightgrey.getARGB() : 0xff4ed8ff);
     }
@@ -93,6 +93,12 @@
             bypass=!bypass.load();
             owner.refresh(i);
         }
+        void mouseDrag(const MouseEvent& e) override {
+            if (owner.editable(owner.drag)) {
+                owner.showGap(e.getPosition());
+                repaint();
+            }
+        }
         void mouseUp(const MouseEvent& e) override {
             if (e.mouseWasDraggedSinceMouseDown()) owner.drop(e.getPosition());
         }
@@ -163,6 +169,11 @@
         }
     } theme;
     ComboBox inputMode, quality;
+    void updateInputMode() {
+        const bool locked=doublerButton.getToggleState();
+        inputMode.setEnabled(!locked);
+        inputMode.setAlpha(locked ? .45f : 1.f);
+    }
     struct ModelToggle : ToggleButton {
         ModelToggle() : ToggleButton("Lite mode") {}
         void paintButton(Graphics& g,bool over,bool down) override {
@@ -191,7 +202,7 @@
             for (int y : {9,14,19}) g.fillRect(9,y,16,2);
         }
     } menu;
-    int ghostKind=-1, dropSlot=-1;
+    int ghostKind=-1, dropSlot=-1, insertion=-1, insertionY=0;
     Point<int> ghostPosition;
     struct LibraryButton : TextButton {
         Editor& owner;
@@ -267,6 +278,18 @@
             g.fillEllipse(15,22,4,4);
         }
     } tunerButton;
+    struct DoublerButton : TextButton {
+        DoublerButton() : TextButton("Doubler") {
+            setClickingTogglesState(true);
+            setTooltip("Doubler - simulate a second guitar take");
+        }
+        void paintButton(Graphics& g,bool over,bool down) override {
+            buttonFace(g,getLocalBounds().toFloat(),6,over,down || getToggleState());
+            g.setColour(getToggleState() || over ? findColour(ToggleButton::tickColourId) : Colours::white);
+            g.drawEllipse(6,8,14,14,2);
+            g.drawEllipse(14,8,14,14,2);
+        }
+    } doublerButton;
     struct TunerPopup : Component {
         Editor& owner;
         CloseButton close;
@@ -362,7 +385,6 @@
     bool inspecting=false;
     Viewport routing, inspector;
     TextButton load{"Load file"}, extend{"Add column"};
-    ToggleButton off{"Bypass"};
     Slider control, secondary, mix, pan, eq[10], cutoff[2];
     Label mixUnit, panUnit;
     int fileTarget=-1;
@@ -374,7 +396,7 @@
             g.drawRect(getLocalBounds(),1);
         }
     } files;
-    Label folder;
+    Label folder, details[6];
     Label cutoffNames[2];
     Label eqLabels[10];
     Label title, unit, status, secondaryUnit;
@@ -426,7 +448,7 @@
             }
         };
         group("AMP & CAB",{Amp,Cab});
-        group("DRIVE",{Screamer,Klon,TS9});
+        group("DRIVE",{Screamer,Klon,TS9,SD1,OCD,Boost});
         group("DYNAMICS",{Solid,Fet});
         group("UTILITY",{Gate});
         group("EQ",{Parametric,Graphic});
@@ -442,32 +464,38 @@
         addAndMakeVisible(extend);
         routing.setViewedComponent(&grid,false);
         inspector.setViewedComponent(&panel,false);
-        for (Component* c:std::initializer_list<Component*>{&load,&off,&control,&secondary,&secondaryUnit,&title,&unit,&status})
+        for (Component* c:std::initializer_list<Component*>{&load,&control,&secondary,&secondaryUnit,&title,&unit,&status})
             panel.addAndMakeVisible(c);
         title.setBounds(28,12,330,42);
         title.setFont(uiFont(25.f));
         status.setBounds(28,58,410,48);
-        load.setBounds(18,83,142,32);
+        load.setBounds(14,6,96,28);
         panel.addChildComponent(modelSize);
         panel.addChildComponent(folder);
-        folder.setBounds(174,6,260,28);
+        folder.setBounds(116,6,194,28);
         folder.setColour(Label::textColourId,mint);
         folder.setFont(uiFont(14.f));
         panel.addChildComponent(files);
         files.setModel(this);
-        files.setBounds(176,34,258,154);
+        files.setBounds(14,39,296,149);
         files.setRowHeight(22);
         files.setColour(ListBox::backgroundColourId,Colour(0xff101218));
-        modelSize.setBounds(18,121,142,32);
+        for (int i=0;i<6;++i) {
+            panel.addChildComponent(details[i]);
+            details[i].setBounds(326,39+i*19,190,19);
+            details[i].setFont(uiFont(14.f));
+            details[i].setColour(Label::textColourId,i==0 ? mint : Colours::lightgrey);
+        }
+        modelSize.setBounds(330,158,174,30);
         modelSize.onClick=[this] {
             auto old=rows[index];
             if (old->switchable) replaceCapture(old,old->path,modelSize.getToggleState());
         };
-        unit.setBounds(460,16,200,28);
         control.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
         control.setTextBoxStyle(Slider::TextBoxBelow,false,90,24);
-        control.setBounds(440,44,140,142);
-        secondaryUnit.setBounds(600,16,145,28);
+        for (auto* caption : {&unit,&secondaryUnit,&mixUnit})
+            caption->setJustificationType(Justification::centred);
+        secondaryUnit.setBounds(580,16,140,28);
         secondary.setBounds(580,44,140,142);
         secondary.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
         secondary.setTextBoxStyle(Slider::TextBoxBelow,false,90,24);
@@ -475,7 +503,7 @@
         panel.addChildComponent(mix);
         panel.addChildComponent(mixUnit);
         mixUnit.setText("Mix %",dontSendNotification);
-        mixUnit.setBounds(740,16,140,28);
+        mixUnit.setBounds(720,16,140,28);
         mix.setBounds(720,44,140,142);
         mix.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
         mix.setTextBoxStyle(Slider::TextBoxBelow,false,90,24);
@@ -484,10 +512,10 @@
         mix.onValueChange=[this]{ rows[index]->delayMix=float(mix.getValue()); };
         panel.addChildComponent(pan);
         panel.addChildComponent(panUnit);
-        panUnit.setBounds(860,16,140,28);
+        panUnit.setBounds(930,27,96,28);
         panUnit.setJustificationType(Justification::centred);
         panUnit.setText("Pan",dontSendNotification);
-        pan.setBounds(860,44,140,142);
+        pan.setBounds(930,55,96,112);
         pan.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
         pan.setTextBoxStyle(Slider::TextBoxBelow,false,90,24);
         pan.setRange(-100,100,1);
@@ -504,7 +532,7 @@
             panel.addChildComponent(eq[j]);
             panel.addChildComponent(eqLabels[j]);
             eqLabels[j].setJustificationType(Justification::centred);
-            eq[j].setSliderStyle(Slider::LinearVertical);
+            eq[j].setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
             eq[j].setTextBoxStyle(Slider::TextBoxBelow,false,62,22);
             eq[j].setColour(Slider::trackColourId,mint);
             eq[j].onValueChange=[this,j] {
@@ -518,11 +546,11 @@
             auto& label=cutoffNames[j];
             panel.addChildComponent(knob);
             panel.addChildComponent(label);
-            label.setBounds(580+j*140,16,140,28);
+            label.setBounds(706+j*154,27,110,28);
             label.setJustificationType(Justification::centred);
             label.setText(j ? "Low-pass" : "High-pass",dontSendNotification);
             knob.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
-            knob.setBounds(580+j*140,44,140,142);
+            knob.setBounds(706+j*154,55,110,112);
             knob.setTextBoxStyle(Slider::TextBoxBelow,false,100,24);
             knob.setRange(j ? 20 : 0,20000,1);
             knob.setSkewFactorFromMidPoint(j ? 5000 : 500);
@@ -533,7 +561,6 @@
                 (j ? b.lowPass : b.highPass)=float(cutoff[j].getValue());
             };
         }
-        off.setBounds(32,156,130,32);
         extend.onClick=[this] {
             if (rows.size()>=8194) return;
             auto next=rows;
@@ -542,13 +569,17 @@
             commit(std::move(next),index==int(rows.size())-1 ? index+2 : index);
             routing.setViewPosition(grid.getWidth(),0);
         };
-        off.onClick=[this]{ rows[index]->bypass=off.getToggleState(); grid.repaint(); };
         control.onValueChange=[this]{
             rows[index]->value=float(control.getValue());
             if (selectedLevel) selectedLevel->setValue(control.getValue(),dontSendNotification);
         };
         load.onClick=[this]{ choose(); };
         addAndMakeVisible(tunerButton);
+        addAndMakeVisible(doublerButton);
+        doublerButton.onClick=[this]{
+            p.doubler.enabled=doublerButton.getToggleState();
+            updateInputMode();
+        };
         tunerButton.onClick=[this]{ showTuner(!tunerPopup.isVisible()); };
         addChildComponent(tunerPopup);
 
@@ -568,7 +599,7 @@
     void dismiss() {
         inspecting=false;
         drawer.setVisible(false);
-        ghostKind=dropSlot=-1;
+        ghostKind=dropSlot=insertion=-1;
         slot=-1;
         resized();
         repaint();
@@ -580,6 +611,7 @@
         int w=getWidth(), h=getHeight();
         inputMode.setBounds(148,18,86,30);
         tunerButton.setBounds(242,18,34,30);
+        doublerButton.setBounds(w-309,18,34,30);
         tunerPopup.setBounds(0,66,w,h-66);
         quality.setBounds(w-184,18,66,30);
         extend.setBounds(w-108,18,98,30);
@@ -596,7 +628,7 @@
         closePanel.setVisible(inspecting);
         closePanel.setBounds(w-57,355,30,28);
         inspector.setBounds(20,386,w-40,h-398);
-        bool wide=!rows.empty() && (rows[index]->k==Graphic || rows[index]->k==Amp);
+        bool wide=!rows.empty() && (rows[index]->k==Graphic || rows[index]->k==Amp || rows[index]->k==Cab);
         panel.setSize(jmax(wide ? 1040 : 890,getWidth()-60),204);
     }
     void changeListenerCallback(ChangeBroadcaster*) override { refresh(index); }
@@ -636,6 +668,8 @@
         const ScopedLock lock(p.edit);
         rows=p.chain;
         inputMode.setSelectedId(p.mono.load() ? 2 : 1,dontSendNotification);
+        doublerButton.setToggleState(p.doubler.enabled.load(),dontSendNotification);
+        updateInputMode();
         quality.setSelectedId(p.stages+1,dontSendNotification);
         if (!editable(slot) || rows[slot]) slot=-1;
         index=target>=0 && target<int(rows.size()) && rows[target] ? target : 0;
@@ -662,24 +696,34 @@
         modelSize.setVisible(k==Amp && b->switchable);
         modelSize.setToggleState(b->lite,dontSendNotification);
         status.setText(b->error.isNotEmpty() ? b->error+"  /  bypassed" :
-            (b->path.isEmpty() ? (editable(index) ? "Drag to another slot to move or swap" : "Fixed gain stage")
-                               : File(b->path).getFileName()),dontSendNotification);
+            (editable(index) ? "Drop between blocks to insert or on a block to swap" : "Fixed gain stage"),dontSendNotification);
         resized();
         control.setVisible(k!=Graphic);
         bool capture=k==Amp || k==Cab;
-        title.setBounds(capture ? Rectangle<int>(14,4,150,34) : Rectangle<int>(28,12,330,42));
-        status.setBounds(capture ? Rectangle<int>(14,37,150,44) : Rectangle<int>(28,58,k==Graphic ? 260 : 400,48));
-        off.setTopLeftPosition(capture ? 18 : 32,156);
+        title.setBounds(capture ? Rectangle<int>(326,4,190,34) : Rectangle<int>(28,12,330,42));
+        status.setVisible(!capture || b->error.isNotEmpty());
+        status.setBounds(capture ? Rectangle<int>(326,39,190,60) : Rectangle<int>(28,58,k==Graphic ? 260 : 400,48));
+        for (int i=0;i<6;++i) {
+            details[i].setVisible(capture && b->error.isEmpty() && i<b->details.size());
+            details[i].setText(b->details[i],dontSendNotification);
+            details[i].setTooltip(b->details[i]);
+        }
+        int gainX=k==Amp ? 530 : 552;
+        int gainWidth=k==Amp ? 96 : 110;
+        unit.setBounds(capture ? Rectangle<int>(gainX,27,gainWidth,28) : Rectangle<int>(440,16,140,28));
+        control.setBounds(capture ? Rectangle<int>(gainX,55,gainWidth,112) : Rectangle<int>(440,44,140,142));
         for (int j=0;j<10;++j) {
             bool graphic=k==Graphic;
             bool visible=graphic || ((k==Parametric || b->drive()) && j==0) || (k==Amp && j<3);
             eq[j].setVisible(visible);
             eqLabels[j].setVisible(visible);
             if (!visible) continue;
-            int x=graphic ? 308+j*72 : k==Amp ? 590+j*90 : 737;
-            eqLabels[j].setBounds(x,16,72,28);
+            int x=graphic ? 308+j*72 : k==Amp ? 630+j*100 : 720;
+            int width=graphic ? 72 : k==Amp ? 96 : 140;
+            eq[j].setColour(Slider::rotarySliderFillColourId,blockColour(*b));
+            eqLabels[j].setBounds(x,graphic ? 40 : k==Amp ? 27 : 16,width,28);
             eqLabels[j].setText(graphic ? String(centres[j])+" Hz" : String(k==Amp ? (j==0 ? "Bass dB" : j==1 ? "Mid dB" : "Treble dB") : b->drive() ? "Level dB" : "Q"),dontSendNotification);
-            eq[j].setBounds(x,44,72,142);
+            eq[j].setBounds(x,eqLabels[j].getBottom(),width,graphic ? 92 : k==Amp ? 112 : 142);
             eq[j].setRange(k==Parametric ? .1 : b->drive() ? -60 : -18,k==Parametric ? 12 : 18,.1);
             eq[j].setDoubleClickReturnValue(true,k==Parametric ? 1 : 0);
             eq[j].setValue(k!=Parametric ? b->bands[j].load() : b->q.load(),dontSendNotification);
@@ -691,8 +735,6 @@
         secondaryUnit.setText(effects[k].second,dontSendNotification);
         secondary.setRange(effects[k].min2,effects[k].max2,k==Parametric ? .1 : 1);
         secondary.setValue(b->extra.load(),dontSendNotification);
-        off.setToggleState(b->bypass.load(),dontSendNotification);
-        off.setVisible(true);
         inspector.setViewPosition(0,0);
         grid.repaint();
         repaint();
@@ -744,6 +786,56 @@
         drawer.setViewPosition(0,0);
         repaint();
     }
+    // A gap points to the slot on its right. The centre of a fork is serial.
+    int gapAt(Point<int> point) const {
+        int boundary=roundToInt(float(point.x)/pitch);
+        if (boundary<1 || boundary>int(rows.layout.size())+1 || std::abs(point.x-boundary*pitch)>15) return -1;
+        int target=2*boundary-1;
+        int dy=point.y-centre;
+        if (rows.split(target) && std::abs(std::abs(dy)-60)<=32)
+            return target+(dy>0 ? 1 : 0);
+        if (std::abs(dy)>32 || (rows.split(target) && !rows.fork(target))) return -1;
+        return target;
+    }
+    void showGap(Point<int> point) {
+        insertion=gapAt(point);
+        if (insertion>=0) insertionY=std::abs(point.y-centre)<=32 ? centre : rect(insertion).getCentreY();
+    }
+    void insertEffect(int target,Node node,int source,bool serial) {
+        auto next=rows;
+        const int col=(target-1)/2;
+        const bool lane=next.split(target) && !serial;
+        const int endCol=int(next.layout.size());
+        int end=col;
+        while (end<endCol && (lane ? (end==col || next.layout[end]=='c') : next.layout[end]=='s')) ++end;
+        if (source>=0) {
+            next[source].reset();
+            // Moving forward within a run closes the vacancy behind the block.
+            if (source<target && (target-source)%2==0 && next.split(source)==lane) {
+                int i=source;
+                while (i<target && next.split(i)==lane && (!lane || !next.fork(i+2))) i+=2;
+                if (i==target && (!lane || next.layout[col]=='c')) {
+                    for (int j=source;j<target-2;j+=2) next[j]=std::move(next[j+2]);
+                    next[target-2]=node;
+                    commit(std::move(next),target-2);
+                    return;
+                }
+            }
+        }
+        int free=target;
+        while ((free-1)/2<end && next[free]) free+=2;
+        if ((free-1)/2==end) {
+            if (endCol>=4096) return;
+            next.insert(next.begin()+2*end+1,2,Node{});
+            next.layout.insert(size_t(end),1,lane ? 'c' : 's');
+        }
+        for (int j=free;j>target;j-=2) next[j]=std::move(next[j-2]);
+        next[target]=node;
+        drawer.setVisible(false);
+        slot=-1;
+        inspecting=true;
+        commit(std::move(next),target);
+    }
     void addEffect(int kind,int target) {
         const ScopedLock lock(p.edit);
         if (!editable(target) || rows[target] || rect(target).isEmpty() || rows!=p.chain) return;
@@ -769,12 +861,23 @@
             routing.autoScroll(local.x,local.y,24,16);
         }
         dropSlot=emptySlotAt(point);
+        if (routing.getBounds().contains(point)) showGap(grid.getLocalPoint(this,point));
+        else insertion=-1;
         repaint();
     }
     void finishDrag(Point<int> point) {
         int kind=ghostKind;
-        ghostKind=dropSlot=-1;
+        ghostKind=dropSlot=insertion=-1;
         repaint();
+        auto local=grid.getLocalPoint(this,point);
+        int gap=gapAt(local);
+        if (gap>=0 && routing.getBounds().contains(point)) {
+            const ScopedLock lock(p.edit);
+            auto node=std::make_shared<Block>(kind);
+            node->prepare(p.rate);
+            insertEffect(gap,node,-1,std::abs(local.y-centre)<=32);
+            return;
+        }
         addEffect(kind,emptySlotAt(point));
     }
     void paintOverChildren(Graphics& g) override {
@@ -784,6 +887,14 @@
         icon(g,ghostKind);
     }
     void drop(Point<int> point) {
+        insertion=-1;
+        grid.repaint();
+        int gap=gapAt(point);
+        if (editable(drag) && gap>=0) {
+            insertEffect(gap,rows[drag],drag,std::abs(point.y-centre)<=32);
+            drag=-1;
+            return;
+        }
         int dst=hit(point);
         if (!editable(drag) || !editable(dst) || drag==dst) return;
         auto next=rows;
@@ -876,25 +987,40 @@
         auto old=rows[index];
         if (siblings[row]!=File(old->path) || old->error.isNotEmpty()) replaceCapture(old,path,false);
     }
+    static File folderSetting(int kind) {
+        auto base=SystemStats::getEnvironmentVariable("RIFFBOX_SETTINGS_DIR",{});
+        auto dir=File::isAbsolutePath(base) ? File(base)
+            : File::getSpecialLocation(File::userApplicationDataDirectory).getChildFile("Riffbox");
+        return dir.getChildFile(kind==Amp ? "nam-folder.txt" : "ir-folder.txt");
+    }
+    static File lastFolder(int kind) {
+        auto path=folderSetting(kind).loadFileAsString();
+        return File::isAbsolutePath(path) && File(path).isDirectory() ? File(path) : File{};
+    }
     void updateFiles(const Block& block) {
-        bool show=inspecting && (block.k==Amp || block.k==Cab) && File::isAbsolutePath(block.path);
+        bool capture=inspecting && (block.k==Amp || block.k==Cab);
+        File current=File::isAbsolutePath(block.path) ? File(block.path) : File{};
+        File directory=current.getParentDirectory();
+        if (capture && !directory.isDirectory()) directory=lastFolder(block.k);
+        bool show=capture && directory.isDirectory();
         files.setVisible(show);
         folder.setVisible(show);
         if (!show) return;
-        File current(block.path);
-        auto directory=current.getParentDirectory();
         folder.setText(String(block.k==Amp ? "NAM" : "IR")+"  /  "+directory.getFileName(),dontSendNotification);
         siblings=directory.findChildFiles(File::findFiles,false,filePattern(block.k));
         siblings.sort();
         files.updateContent();
         int row=siblings.indexOf(current);
-        files.selectRow(row);
+        if (row<0) files.deselectAllRows();
+        else files.selectRow(row);
         if (row>=0) files.scrollToEnsureRowIsOnscreen(row);
         files.repaint();
     }
     void choose() {
         auto old=rows[index];
-        chooser=std::make_unique<FileChooser>("Load capture or impulse",File{},filePattern(old->k));
+        auto start=lastFolder(old->k);
+        if (start==File{} && File::isAbsolutePath(old->path)) start=File(old->path).getParentDirectory();
+        chooser=std::make_unique<FileChooser>("Load capture or impulse",start,filePattern(old->k));
         chooser->launchAsync(FileBrowserComponent::openMode|FileBrowserComponent::canSelectFiles,
             [safe=Component::SafePointer<Editor>(this),old](const FileChooser& fc) {
                 auto file=fc.getResult();
@@ -917,6 +1043,11 @@
                 b->lite=lite;
                 b->copyCutoffs(*old);
                 b->prepare(proc.rate);
+                if (b->error.isEmpty() && (old->path!=path || old->lite==lite)) {
+                    auto setting=folderSetting(b->k);
+                    setting.getParentDirectory().createDirectory();
+                    setting.replaceWithText(File(path).getParentDirectory().getFullPathName());
+                }
                 if (select) {
                     index=int(it-next.begin());
                     slot=-1;
@@ -949,7 +1080,7 @@
         g.setColour(Colour(0xffadb7c5));
         g.setFont(uiFont(13.f));
         smoothText(g,JucePlugin_VersionString,109,20,37,30,Justification::centredLeft);
-        int span=(w-554)/2;
+        int span=(w-596)/2;
         int step=jlimit(7,13,(span-35)/10);
         bool showDb=span>=232;
         constexpr float thresholds[]={-60,-48,-36,-24,-18,-12,-9,-6,-3,0};
@@ -1011,6 +1142,11 @@
                 g.drawLine(x-2*d,centre,x+3*d,centre+y,1.6f);
                 g.drawLine(x+3*d,centre+y,x+7*d,centre+y,1.6f);
             }
+        }
+        if (insertion>=0) {
+            int x=((insertion+1)/2)*pitch;
+            g.setColour(mint);
+            g.fillRoundedRectangle(float(x-2),float(insertionY-32),4,64,2);
         }
         for (int i=0;i<int(rows.size());++i) {
             auto box=rect(i);
@@ -1104,11 +1240,11 @@
                     g.fillRect(1+6*j,4+(j*7)%13,5,4);
                 }
                 break;
-            case Screamer: case Klon: case TS9:
+            case Screamer: case Klon: case TS9: case SD1: case OCD: case Boost:
                 g.drawRoundedRectangle(3,1,18,22,3,2);
                 for (int x=6;x<=16;x+=5) g.fillEllipse(float(x),4,3,3);
                 g.setFont(uiFont(11.f));
-                smoothText(g,k==Klon ? "K" : k==TS9 ? "9" : "S",4,8,16,14,Justification::centred);
+                smoothText(g,k==Klon ? "K" : k==TS9 ? "9" : k==SD1 ? "SD" : k==OCD ? "O" : k==Boost ? "+" : "S",4,8,16,14,Justification::centred);
                 break;
             case Flanger:
                 for (int y=3;y<19;y+=6) g.drawLine(1,float(y),23,float(24-y),2);

@@ -1,5 +1,5 @@
 ﻿cmake_minimum_required(VERSION 3.24)
-project(Riffbox VERSION 1.8.0 LANGUAGES C CXX)
+project(Riffbox VERSION 2.0.0 LANGUAGES C CXX)
 if(APPLE)
     enable_language(OBJCXX)
     set(CMAKE_OBJCXX_STANDARD 20)
@@ -32,6 +32,7 @@ target_compile_definitions(RiffboxRoutingTest PRIVATE NAM_EXAMPLES="${nam_SOURCE
 target_include_directories(RiffboxRoutingTest PRIVATE ${juce_SOURCE_DIR}/modules)
 target_compile_definitions(RiffboxRoutingTest PRIVATE JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1)
 add_test(NAME routing COMMAND RiffboxRoutingTest)
+set_tests_properties(routing PROPERTIES ENVIRONMENT "RIFFBOX_SETTINGS_DIR=${CMAKE_BINARY_DIR}/test-settings")
 
 
 add_custom_target(RiffboxPackage ALL
