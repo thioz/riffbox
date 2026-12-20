@@ -397,8 +397,112 @@ int main() {
         juce::AudioProcessor::copyXmlToBinary(state,data);
         processor->setStateInformation(data.getData(),int(data.getSize()));
     };
-    for (int kind : {2,3,22,23,4,5,6,24,25}) {
-        bool delay=kind==2 || kind==3 || kind==22 || kind==23;
+    {
+        state.deleteAllChildElements();
+        insert(1,17,1000);
+        auto* eq=state.getFirstChildElement();
+        eq->setAttribute("eqVersion",2);
+        auto band=[&](int id,int hz,double gain) {
+            auto* x=eq->createNewChildElement("Band");
+            x->setAttribute("id",id);
+            x->setAttribute("hz",hz);
+            x->setAttribute("gain",gain);
+            x->setAttribute("active",true);
+            return x;
+        };
+        auto measureEQ=[&](double sr,double hz) {
+            double input=0,output=0;
+            for (int j=0;j<20;++j) {
+                for (int i=0;i<1024;++i) {
+                    float y=.1f*float(std::sin(juce::MathConstants<double>::twoPi*hz*(j*1024+i)/sr));
+                    buffer.setSample(0,i,y);
+                    buffer.setSample(1,i,-y);
+                    if (j>=12) input+=y*y;
+                }
+                processor->processBlock(buffer,midi);
+                for (int i=0;i<1024;++i) {
+                    float y=buffer.getSample(0,i);
+                    if (!std::isfinite(y) || y!=-buffer.getSample(1,i)) return 999.;
+                    if (j>=12) output+=y*y;
+                }
+            }
+            return 10*std::log10(output/input);
+        };
+        for (double sr : {44100.,48000.,96000.,192000.}) {
+            processor->prepareToPlay(sr,1024);
+            for (int id : {0,5}) for (int slope=1;slope<=4;++slope) {
+                eq->deleteAllChildElements();
+                band(id,1000,0)->setAttribute("slope",slope);
+                restore();
+                double cutoff=measureEQ(sr,1000);
+                double stop=measureEQ(sr,id==0 ? 500 : 2000);
+                double pass=measureEQ(sr,id==0 ? 5000 : 200);
+                if (!(std::abs(cutoff+3.01)<.06 && stop<-12*slope+.1 && std::abs(pass)<.1)) {
+                    std::cerr << "EQ " << id << " at " << sr << " slope " << slope*12
+                              << " cutoff " << cutoff << " stop " << stop << " pass " << pass << std::endl;
+                    return failure(89,__LINE__);
+                }
+            }
+        }
+        processor->prepareToPlay(48000,1024);
+        eq->deleteAllChildElements();
+        for (int i=1;i<=4;++i) band(i,1000,1.5);
+        restore();
+        if (std::abs(measureEQ(48000,1000)-6)>.02) return failure(90,__LINE__);
+        eq->deleteAllChildElements();
+        band(0,100,0)->setAttribute("slope",2);
+        band(1,180,3)->setAttribute("type",1);
+        band(2,450,-5)->setAttribute("q",1.5);
+        band(3,2400,4);
+        band(4,5800,-2)->setAttribute("type",2);
+        band(5,9000,0)->setAttribute("slope",3);
+        restore();
+        processor->getStateInformation(data);
+        processor->setStateInformation(data.getData(),int(data.getSize()));
+        if (measureEQ(48000,50)>-19 || measureEQ(48000,18000)>-35) return failure(91,__LINE__);
+        editor.reset(processor->createEditor());
+        editor->setVisible(true);
+        clickGrid(179,200);
+        if (!snapshot("parametric")) return failure(92,__LINE__);
+        auto* expand=dynamic_cast<juce::TextButton*>(editor->getComponentAt(1000,346));
+        if (!expand || expand->getButtonText()!="Expand") return failure(98,__LINE__);
+        juce::MemoryBlock before,after;
+        processor->getStateInformation(before);
+        expand->onClick();
+        if (editor->getComponentAt(1000,82)!=expand || expand->getButtonText()!="Collapse"
+            || !snapshot("parametric-expanded")) return failure(99,__LINE__);
+        expand->onClick();
+        processor->getStateInformation(after);
+        if (editor->getComponentAt(1000,346)!=expand || before!=after) return failure(100,__LINE__);
+        for (int x : {54,1034}) {
+            auto* toggle=dynamic_cast<juce::ToggleButton*>(editor->getComponentAt(x,503));
+            if (!toggle || !toggle->getToggleState()) return failure(93,__LINE__);
+            toggle->setToggleState(false,juce::sendNotificationSync);
+        }
+        if (measureEQ(48000,50)<1 || measureEQ(48000,18000)<-4) return failure(94,__LINE__);
+        editor.reset();
+    }
+    {
+        state.deleteAllChildElements();
+        insert(1,18,0);
+        insert(3,19,45);
+        restore();
+        editor.reset(processor->createEditor());
+        editor->setVisible(true);
+        clickGrid(179,200);
+        for (int j=0;j<10;++j) {
+            auto* slider=dynamic_cast<juce::Slider*>(editor->getComponentAt(364+j*72,480));
+            if (!slider || slider->getSliderStyle()!=juce::Slider::LinearVertical) return failure(95,__LINE__);
+        }
+        if (!snapshot("graphic-eq")) return failure(96,__LINE__);
+        clickGrid(285,200);
+        auto* levelKnob=dynamic_cast<juce::Slider*>(editor->getComponentAt(810,480));
+        if (!levelKnob || levelKnob->getSliderStyle()!=juce::Slider::RotaryHorizontalVerticalDrag)
+            return failure(97,__LINE__);
+        editor.reset();
+    }
+    for (int kind : {2,3,22,23,4,5,6,24,25,29,30}) {
+        bool delay=kind==2 || kind==3 || kind==22 || kind==23 || kind==29 || kind==30;
         for (int mix : {0,100}) {
             state.deleteAllChildElements();
             insert(1,kind,delay ? 50 : mix);
@@ -423,6 +527,33 @@ int main() {
             }
             if (mix ? !(tail>.0001f) : tail!=0) return failure(44,__LINE__);
         }
+    }
+    for (int kind : {29,30}) {
+        state.deleteAllChildElements();
+        insert(1,kind,50);
+        auto* delay=state.getFirstChildElement();
+        delay->setAttribute("mix",100);
+        delay->setAttribute("space",60);
+        restore();
+        processor->getStateInformation(data);
+        processor->setStateInformation(data.getData(),int(data.getSize()));
+        float stereoTail=0;
+        for (int j=0;j<24;++j) {
+            buffer.clear();
+            if (!j) buffer.setSample(0,0,1);
+            processor->processBlock(buffer,midi);
+            if (j<2 && buffer.getMagnitude(0,1024)!=0) return failure(101,__LINE__);
+            if (j==2 && std::abs(buffer.getSample(0,352)-.4f)>.0001f) return failure(102,__LINE__);
+            if (j>6) stereoTail+=buffer.getMagnitude(1,0,1024);
+        }
+        if (!(stereoTail>.001f)) return failure(103,__LINE__);
+        editor.reset(processor->createEditor());
+        editor->setVisible(true);
+        clickGrid(179,200);
+        auto* space=dynamic_cast<juce::Slider*>(editor->getComponentAt(950,480));
+        if (!space || space->getValue()!=60 || !snapshot(kind==29 ? "hall-delay" : "mind-hall-delay"))
+            return failure(104,__LINE__);
+        editor.reset();
     }
     for (int kind : {26,27,28}) {
         state.deleteAllChildElements();

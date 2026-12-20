@@ -1,7 +1,7 @@
 ﻿// IDs are persisted in DAW sessions. Append new kinds after the existing ones.
 enum Kind { Input, Amp, Digital, Ping, Spring, Shimmer, Hall, Gate, Phaser, Pitch,
     Chorus, Cab, Output, Flanger, Tremolo, Solid, Fet, Parametric, Graphic,
-    Screamer, Klon, TS9, Slap, Tape, Plate, Room, SD1, OCD, Boost, Count };
+    Screamer, Klon, TS9, Slap, Tape, Plate, Room, SD1, OCD, Boost, HallDelay, MindHallDelay, Count };
 
 struct Effect {
     const char *name, *unit;
@@ -38,7 +38,9 @@ constexpr Effect effects[] = {
     {"Room","Mix %",0,100,24,"Room %",27},
     {"ElHefe SD1","Drive %",0,100,35,"Tone %",50},
     {"MuchTone OCD","Drive %",0,100,35,"Tone %",50},
-    {"Clean Boost","Boost dB",0,24,6}
+    {"Clean Boost","Boost dB",0,24,6},
+    {"Hall Delay","Time ms",10,1500,350,"Feedback %",32,0,95},
+    {"Mind Hall Delay","Time ms",10,1500,480,"Feedback %",42,0,95}
 };
 static_assert(std::size(effects)==Count);
 constexpr float centres[]={31.25f,62.5f,125,250,500,1000,2000,4000,8000,16000};

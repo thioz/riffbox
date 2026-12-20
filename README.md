@@ -68,6 +68,18 @@ The output starts muted each time the tuner opens. Clear **Mute** in the lower-l
 - Every reverb and delay has Mix from 0% dry-only to 100% wet-only. Delays also have Time in milliseconds and Feedback in percent. Double-click delay Mix to restore the original 38% echo level. Above 38%, the dry signal fades as the echo gets louder.
 - NAM accepts pedal, amplifier and full-rig .nam captures. For captures with selectable sizes, click the Full/Lite toggle below the model details to switch modes. Full is the default. Fixed-size models keep their native size. The selected mode is saved per block. Rate conversion is automatic. Gain feeds the model and Bass, Mid and Treble shape its output. Double-click an occupied block to toggle bypass. The fixed meters show peak dBFS across both channels. Cabinet accepts mono or stereo WAV, AIFF or FLAC impulses up to one million frames. Sessions store absolute file paths. Missing or incompatible files pass audio through and show a warning when selected.
 
+## Hall delays
+
+Under **DELAY**, choose **Hall Delay** for clear repeats with a stereo hall tail or **Mind Hall Delay** for a longer, darker tail with gentle modulation. Time and Feedback control the repeats. Space blends the repeats into the hall, from pure delay at 0% to only the reverberated echoes at 100%. Mix controls the overall effect level.
+
+## Parametric EQ
+
+Open **EQ → Parametric** to adjust four stereo bands. Click **Expand** for a larger graph with 3 dB grid lines or **Collapse** to see the chain again. Each band has a bell, low shelf or high shelf shape. Drag a numbered point to adjust frequency and gain, or turn the knobs below the graph. Scroll over a numbered point to change Q. Double-click a knob to reset it.
+
+High-pass removes bass below the selected frequency. Low-pass removes treble above it. Both start off. Click the power symbol to switch a section on or off. Moving a control turns its section on. Each cut has its own 12, 24, 36 or 48 dB/octave slope with a −3 dB cutoff.
+
+Older single-band sessions open in the first band. The earlier 2.2 preview imports the first four bell or shelf bands and the first high-pass and low-pass as static stereo filters. Dynamics, channel routing and additional bands are omitted.
+
 ## Limits
 
 Editor controls have no DAW automation. Spring and shimmer use short reflections and octave layering respectively. Pitch uses overlapping delay taps. Edits may click or reset tails. Start monitoring at low volume. Review JUCE licensing and capture redistribution rights before distribution.

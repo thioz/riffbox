@@ -3,10 +3,12 @@
 #include <NAM/get_dsp.h>
 #include <NAM/slimmable.h>
 #include <RiffboxFonts.h>
+#include <complex>
 
 namespace rb {
 using namespace juce;
 #include "Effects.h"
+#include "Parametric.h"
 #include "Tuner.h"
 
 struct Doubler {
@@ -65,11 +67,13 @@ struct Doubler {
 
 struct Block {
     int k;
-    std::atomic<float> bands[10]{}, q{1};
+    std::atomic<float> bands[10]{};
+    std::unique_ptr<ParametricEQ> equalizer;
     Peak filters[10]{};
     ColourStage stage;
     bool isVerb() const { return (k>=Spring && k<=Hall) || k==Room || k==Plate; }
-    bool isDelay() const { return k==Digital || k==Ping || k==Slap || k==Tape; }
+    bool hallDelay() const { return k==HallDelay || k==MindHallDelay; }
+    bool isDelay() const { return k==Digital || k==Ping || k==Slap || k==Tape || hallDelay(); }
     String path, error;
     StringArray details;
     bool lite=false, switchable=false;
@@ -77,6 +81,7 @@ struct Block {
         model.process(&in,&out,n);
     }
     std::atomic<float> value, extra, delayMix{38};
+    std::atomic<float> space{50};
     std::atomic<float> pan{0};
     SmoothedValue<float> balance;
     std::atomic<bool> bypass{false};
@@ -126,10 +131,14 @@ struct Block {
     AudioBuffer<float> ring, wet;
     int head = 0;
     double phase = 0, rate = 48000;
-    explicit Block(int kind) : k(kind), value(effects[k].initial), extra(effects[k].start) {}
+    explicit Block(int kind) : k(kind), value(effects[k].initial), extra(effects[k].start) {
+        if (kind==Parametric) equalizer=std::make_unique<ParametricEQ>();
+        if (kind==MindHallDelay) space=70;
+    }
 
     void prepare(double sr) {
         stage={};
+        if (equalizer) equalizer->prepare(sr);
         for (auto& filter:filters) filter={};
         rate = sr;
         balance.reset(sr,.01);
@@ -159,13 +168,17 @@ struct Block {
             }
         }
         if (k==Phaser) phaser.prepare(spec);
-        if (isVerb()) {
+        if (isVerb() || hallDelay()) {
             Reverb::Parameters p;
-            p.roomSize = extra.load()*.01f;
+            p.roomSize = k==HallDelay ? .72f : k==MindHallDelay ? .92f : extra.load()*.01f;
             p.width = k==Room ? .55f : 1.f;
             p.damping = k==Spring ? .12f : k==Room ? .72f : k==Plate ? .18f : .5f;
             p.dryLevel = 0;
             p.wetLevel = .33f;
+            if (hallDelay()) {
+                p.wetLevel=.5f;
+                p.damping=k==MindHallDelay ? .65f : .4f;
+            }
             verb.setParameters(p);
             // Initialise JUCE's gain smoothers at the wet-only targets.
             verb.setSampleRate(sr);
@@ -311,7 +324,7 @@ struct Block {
                 return;
             case Output: case Input: case Boost: audio.multiplyBy(Decibels::decibelsToGain(v)); return;
             case Gate: gate.setRelease(amount); gate.setThreshold(v); gate.process(ctx); return;
-            case Parametric: filters[0].apply(audio,rate,v,amount,q.load()); return;
+            case Parametric: equalizer->process(audio,rate); return;
             case Graphic:
                 for (int i=0;i<10;++i) filters[i].apply(audio,rate,centres[i],bands[i].load(),1.414);
                 return;
@@ -349,6 +362,7 @@ struct Block {
         }
         if (k==Pitch && v==0) return;
         const float echoGain=delayMix.load()*.01f;
+        const float ambience=hallDelay() ? space.load()*.01f : 0.f;
         // Keep the original unity dry path at 38%, then fade to wet only.
         const float dryGain=jmin(1.f,(1.f-echoGain)/.62f);
         double step=(1-std::exp2(k==Pitch ? v/12.0 : 1.0))/(.055*rate);
@@ -369,10 +383,25 @@ struct Block {
                     a=echo(0);
                     b=echo(1);
                 }
+                // Feed only delayed audio to the hall, keeping its decay outside the feedback loop.
+                if (k==HallDelay) {
+                    wet.setSample(0,i,a);
+                    wet.setSample(1,i,b);
+                } else if (k==MindHallDelay) {
+                    double drift=.002*std::sin(phase*MathConstants<double>::twoPi);
+                    phase+=.31/rate;
+                    phase-=std::floor(phase);
+                    for (int c=0;c<2;++c) {
+                        double pos=d+rate*(c ? .023-drift : .012+drift);
+                        int t=int(pos);
+                        float y=tap(c,t);
+                        wet.setSample(c,i,y+float(pos-t)*(tap(c,t+1)-y));
+                    }
+                }
                 ring.setSample(0,head,k==Ping ? .5f*(l[i]+r[i])+amount*.01f*b : l[i] + amount*.01f*a);
                 ring.setSample(1,head,k==Ping ? amount*.01f*a : r[i] + amount*.01f*b);
-                l[i]=dryGain*l[i]+echoGain*a;
-                r[i]=dryGain*r[i]+echoGain*b;
+                l[i]=dryGain*l[i]+echoGain*(1-ambience)*a;
+                r[i]=dryGain*r[i]+echoGain*(1-ambience)*b;
             } else {
                 for (int c=0;c<2;++c) {
                     auto& x=audio.getChannelPointer(c)[i];
@@ -390,8 +419,12 @@ struct Block {
             }
             if (k!=Hall) head=(head+1)%ring.getNumSamples();
         }
-        if (isVerb()) {
+        if (hallDelay() || isVerb())
             verb.processStereo(wet.getWritePointer(0),wet.getWritePointer(1),n);
+        if (hallDelay()) {
+            for (int c=0;c<2;++c)
+                FloatVectorOperations::addWithMultiply(audio.getChannelPointer(c),wet.getReadPointer(c),echoGain*ambience,n);
+        } else if (isVerb()) {
             for (int c=0;c<2;++c)
                 for (int i=0;i<n;++i) {
                     auto& x=audio.getChannelPointer(c)[i];
@@ -483,8 +516,11 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
             b->value=old->value.load();
             b->extra=old->extra.load();
             b->delayMix=old->delayMix.load();
+            b->space=old->space.load();
             b->pan=old->pan.load();
-            b->q=old->q.load();
+            if (old->equalizer)
+                for (int j=0;j<ParametricEQ::count;++j)
+                    b->equalizer->bands[j].set(old->equalizer->bands[j].read());
             b->bypass=old->bypass.load();
             for (int j=0;j<10;++j) b->bands[j]=old->bands[j].load();
             next[i]=b;
@@ -573,11 +609,12 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
             x->setAttribute("slot",i);
             x->setAttribute("kind",b->k);
             x->setAttribute("value",double(b->value.load()));
-            if (b->k==Parametric) x->setAttribute("q",double(b->q.load()));
             if (b->k==Graphic || b->k==Amp || b->drive())
                 for (int j=0;j<10;++j) x->setAttribute("band"+String(j),double(b->bands[j].load()));
             x->setAttribute("extra",double(b->extra.load()));
+            if (b->equalizer) b->equalizer->save(*x);
             if (b->isDelay()) x->setAttribute("mix",double(b->delayMix.load()));
+            if (b->hallDelay()) x->setAttribute("space",double(b->space.load()));
             x->setAttribute("off",int(b->bypass.load()));
             x->setAttribute("file",b->path);
             if (b->k==Amp) {
@@ -621,12 +658,13 @@ struct Processor : AudioProcessor, ChangeBroadcaster {
                 b->lowPass=jlimit(20,20000,x->getIntAttribute("lowPass",20000));
             }
             b->value=jlimit(effects[k].low,effects[k].high,float(x->getDoubleAttribute("value",effects[k].initial)));
-            if (k==Parametric) b->q=jlimit(.1f,12.f,float(x->getDoubleAttribute("q",1)));
+            if (b->equalizer) b->equalizer->load(*x);
             if (k==Graphic || k==Amp || b->drive())
                 for (int j=0;j<10;++j) b->bands[j]=jlimit(b->drive() ? -60.f : -18.f,18.f,float(x->getDoubleAttribute("band"+String(j))));
             b->extra=jlimit(effects[k].min2,effects[k].max2,
                             float(x->getDoubleAttribute("extra",effects[k].start)));
             if (b->isDelay()) b->delayMix=jlimit(0.f,100.f,float(x->getDoubleAttribute("mix",38)));
+            if (b->hallDelay()) b->space=jlimit(0.f,100.f,float(x->getDoubleAttribute("space",b->space.load())));
             b->bypass=x->getBoolAttribute("off");
             if (oldLayout && k==Cab) {
                 float wet=jlimit(0.f,1.f,float(x->getDoubleAttribute("value",100))*.01f);

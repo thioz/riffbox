@@ -385,8 +385,8 @@
     bool inspecting=false;
     Viewport routing, inspector;
     TextButton load{"Load file"}, extend{"Add column"};
-    Slider control, secondary, mix, pan, eq[10], cutoff[2];
-    Label mixUnit, panUnit;
+    Slider control, secondary, mix, space, pan, eq[10], cutoff[2];
+    Label mixUnit, spaceUnit, panUnit;
     int fileTarget=-1;
     Array<File> siblings;
     struct FileList : ListBox {
@@ -402,6 +402,7 @@
     Label title, unit, status, secondaryUnit;
     std::unique_ptr<FileChooser> chooser;
     int index=0, drag=-1;
+    #include "EqualizerPanel.h"
     Colour mint{0xff61e5bf};
     static constexpr int pitch=106, centre=124;
 
@@ -453,11 +454,12 @@
         group("UTILITY",{Gate});
         group("EQ",{Parametric,Graphic});
         group("PITCH & MODULATION",{Pitch,Chorus,Flanger,Tremolo,Phaser});
-        group("DELAY",{Slap,Digital,Tape,Ping});
+        group("DELAY",{Slap,Digital,Tape,Ping,HallDelay,MindHallDelay});
         group("REVERB",{Plate,Room,Shimmer,Spring,Hall});
         layoutLibrary();
         addChildComponent(closeDrawer);
         closeDrawer.onClick=[this]{ dismiss(); };
+        addChildComponent(equalizerPanel);
         addChildComponent(closePanel);
         closePanel.onClick=[this]{ dismiss(); };
         addAndMakeVisible(inspector);
@@ -510,6 +512,16 @@
         mix.setRange(0,100,.01);
         mix.setDoubleClickReturnValue(true,38);
         mix.onValueChange=[this]{ rows[index]->delayMix=float(mix.getValue()); };
+        panel.addChildComponent(space);
+        panel.addChildComponent(spaceUnit);
+        spaceUnit.setText("Space %",dontSendNotification);
+        spaceUnit.setJustificationType(Justification::centred);
+        spaceUnit.setBounds(860,16,140,28);
+        space.setBounds(860,44,140,142);
+        space.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
+        space.setTextBoxStyle(Slider::TextBoxBelow,false,90,24);
+        space.setRange(0,100,.1);
+        space.onValueChange=[this]{ rows[index]->space=float(space.getValue()); };
         panel.addChildComponent(pan);
         panel.addChildComponent(panUnit);
         panUnit.setBounds(930,27,96,28);
@@ -532,12 +544,10 @@
             panel.addChildComponent(eq[j]);
             panel.addChildComponent(eqLabels[j]);
             eqLabels[j].setJustificationType(Justification::centred);
-            eq[j].setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
             eq[j].setTextBoxStyle(Slider::TextBoxBelow,false,62,22);
             eq[j].setColour(Slider::trackColourId,mint);
             eq[j].onValueChange=[this,j] {
                 auto& b=*rows[index];
-                if (b.k==Parametric) b.q=float(eq[j].getValue());
                 if (b.k==Graphic || b.k==Amp || b.drive()) b.bands[j]=float(eq[j].getValue());
             };
         }
@@ -624,11 +634,16 @@
         int left=open ? 244 : 20;
         routing.setBounds(left,76,w-left-20,inspecting ? 265 : h-96);
         grid.setSize(jmax(int(rows.size()/2+1)*pitch,routing.getWidth()),routing.getHeight()-18);
-        inspector.setVisible(inspecting);
+        bool showEQ=inspecting && !rows.empty() && rows[index]->equalizer!=nullptr;
+        equalizerPanel.attach(showEQ ? rows[index] : Node{});
+        equalizerPanel.setVisible(showEQ);
+        int top=equalizerPanel.expanded ? 66 : 330;
+        equalizerPanel.setBounds(0,top,w,h-top);
+        inspector.setVisible(inspecting && !showEQ);
         closePanel.setVisible(inspecting);
-        closePanel.setBounds(w-57,355,30,28);
+        closePanel.setBounds(showEQ ? w-43 : w-57,showEQ ? top+2 : 355,30,28);
         inspector.setBounds(20,386,w-40,h-398);
-        bool wide=!rows.empty() && (rows[index]->k==Graphic || rows[index]->k==Amp || rows[index]->k==Cab);
+        bool wide=!rows.empty() && (rows[index]->k==Graphic || rows[index]->k==Amp || rows[index]->k==Cab || rows[index]->hallDelay());
         panel.setSize(jmax(wide ? 1040 : 890,getWidth()-60),204);
     }
     void changeListenerCallback(ChangeBroadcaster*) override { refresh(index); }
@@ -677,7 +692,7 @@
         auto b=rows[index];
         int k=b->k;
         title.setText(effects[k].name,dontSendNotification);
-        for (auto* dial : {&control,&secondary,&mix,&pan,&cutoff[0],&cutoff[1]})
+        for (auto* dial : {&control,&secondary,&mix,&space,&pan,&cutoff[0],&cutoff[1]})
             dial->setColour(Slider::rotarySliderFillColourId,blockColour(*b));
         pan.setVisible(k==Amp);
         panUnit.setVisible(k==Amp);
@@ -688,6 +703,10 @@
         mix.setVisible(b->isDelay());
         mixUnit.setVisible(b->isDelay());
         mix.setValue(b->delayMix.load(),dontSendNotification);
+        space.setVisible(b->hallDelay());
+        spaceUnit.setVisible(b->hallDelay());
+        space.setDoubleClickReturnValue(true,k==MindHallDelay ? 70 : 50);
+        space.setValue(b->space.load(),dontSendNotification);
         for (int j=0;j<2;++j) {
             cutoffNames[j].setVisible(k==Cab);
             cutoff[j].setVisible(k==Cab);
@@ -714,26 +733,26 @@
         control.setBounds(capture ? Rectangle<int>(gainX,55,gainWidth,112) : Rectangle<int>(440,44,140,142));
         for (int j=0;j<10;++j) {
             bool graphic=k==Graphic;
-            bool visible=graphic || ((k==Parametric || b->drive()) && j==0) || (k==Amp && j<3);
+            bool visible=graphic || (b->drive() && j==0) || (k==Amp && j<3);
             eq[j].setVisible(visible);
             eqLabels[j].setVisible(visible);
             if (!visible) continue;
             int x=graphic ? 308+j*72 : k==Amp ? 630+j*100 : 720;
             int width=graphic ? 72 : k==Amp ? 96 : 140;
+            eq[j].setSliderStyle(graphic ? Slider::LinearVertical : Slider::RotaryHorizontalVerticalDrag);
             eq[j].setColour(Slider::rotarySliderFillColourId,blockColour(*b));
-            eqLabels[j].setBounds(x,graphic ? 40 : k==Amp ? 27 : 16,width,28);
+            eqLabels[j].setBounds(x,k==Amp ? 27 : 16,width,28);
             eqLabels[j].setText(graphic ? String(centres[j])+" Hz" : String(k==Amp ? (j==0 ? "Bass dB" : j==1 ? "Mid dB" : "Treble dB") : b->drive() ? "Level dB" : "Q"),dontSendNotification);
-            eq[j].setBounds(x,eqLabels[j].getBottom(),width,graphic ? 92 : k==Amp ? 112 : 142);
-            eq[j].setRange(k==Parametric ? .1 : b->drive() ? -60 : -18,k==Parametric ? 12 : 18,.1);
-            eq[j].setDoubleClickReturnValue(true,k==Parametric ? 1 : 0);
-            eq[j].setValue(k!=Parametric ? b->bands[j].load() : b->q.load(),dontSendNotification);
+            eq[j].setBounds(x,eqLabels[j].getBottom(),width,k==Amp ? 112 : 142);
+            eq[j].setRange(b->drive() ? -60 : -18,18,.1);
+            eq[j].setDoubleClickReturnValue(true,0);
+            eq[j].setValue(b->bands[j].load(),dontSendNotification);
         }
         control.setRange(effects[k].low,effects[k].high,k==Pitch ? 1 : .01);
-        control.setSkewFactor(k==Parametric ? .25 : 1.);
         control.setValue(b->value.load(),dontSendNotification);
         secondary.setVisible(*effects[k].second!=0);
         secondaryUnit.setText(effects[k].second,dontSendNotification);
-        secondary.setRange(effects[k].min2,effects[k].max2,k==Parametric ? .1 : 1);
+        secondary.setRange(effects[k].min2,effects[k].max2,1);
         secondary.setValue(b->extra.load(),dontSendNotification);
         inspector.setViewPosition(0,0);
         grid.repaint();
@@ -1254,6 +1273,15 @@
                     int h=2+(j%3)*4;
                     g.fillRect(4*j,12-h,2,2*h);
                 }
+                break;
+            case HallDelay: case MindHallDelay:
+                for (int j=0;j<3;++j) {
+                    float x=2.f+j*5;
+                    g.drawLine(x,21,x,11,2);
+                    g.drawLine(x+9,21,x+9,11,2);
+                    g.drawEllipse(x,6,9,10,1.5f);
+                }
+                if (k==MindHallDelay) g.fillEllipse(10,1,4,4);
                 break;
             case Slap:
                 g.fillRect(3,2,4,20); g.fillRect(16,7,4,10);

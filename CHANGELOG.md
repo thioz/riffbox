@@ -1,5 +1,13 @@
 ﻿# Riffbox changelog
 
+## 2.2.0
+
+- Added Hall Delay and Mind Hall Delay with a Space control for blending stereo hall tails into the repeats.
+
+- Restored vertical sliders in the 10-band graphic EQ.
+- Restored Expand and Collapse in the Parametric EQ.
+- Replaced the single-band Parametric block with a four-band EQ, draggable response graph and dedicated high-pass and low-pass filters with selectable slopes.
+
 ## 2.1.0
 
 - Added an x86-64 Linux VST3 build and release package.

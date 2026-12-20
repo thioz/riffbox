@@ -1,5 +1,5 @@
 ﻿cmake_minimum_required(VERSION 3.24)
-project(Riffbox VERSION 2.1.0 LANGUAGES C CXX)
+project(Riffbox VERSION 2.2.0 LANGUAGES C CXX)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Static libraries and NAM objects are linked into the VST3 shared object.
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
