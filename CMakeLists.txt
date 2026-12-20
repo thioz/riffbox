@@ -1,5 +1,9 @@
 ﻿cmake_minimum_required(VERSION 3.24)
-project(Riffbox VERSION 2.0.0 LANGUAGES C CXX)
+project(Riffbox VERSION 2.1.0 LANGUAGES C CXX)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Static libraries and NAM objects are linked into the VST3 shared object.
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
 if(APPLE)
     enable_language(OBJCXX)
     set(CMAKE_OBJCXX_STANDARD 20)
@@ -38,7 +42,7 @@ set_tests_properties(routing PROPERTIES ENVIRONMENT "RIFFBOX_SETTINGS_DIR=${CMAK
 add_custom_target(RiffboxPackage ALL
     COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${CMAKE_BINARY_DIR}" -C "$<CONFIG>" --output-on-failure --no-tests=error
     COMMAND "${CMAKE_COMMAND}" "-DVERSION=${PROJECT_VERSION}" "-DCONFIG=$<CONFIG>"
-        "-DROOT=${CMAKE_BINARY_DIR}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DROOT=${CMAKE_BINARY_DIR}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}" "-DSYSTEM=${CMAKE_SYSTEM_NAME}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/Package.cmake"
     DEPENDS Riffbox_VST3 RiffboxRoutingTest
     VERBATIM)

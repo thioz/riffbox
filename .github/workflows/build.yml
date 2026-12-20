@@ -8,6 +8,27 @@ on:
 permissions:
   contents: read
 jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang ninja-build pkg-config libasound2-dev libfontconfig1-dev \
+            libfreetype-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev \
+            libxinerama-dev libxrandr-dev libxrender-dev xvfb xauth
+      - run: bash build-linux.sh
+        env:
+          CC: clang
+          CXX: clang++
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Riffbox-Linux-x64
+          path: build/linux-x64/packages/*.zip
+          compression-level: 0
+          if-no-files-found: error
+
   macos:
     runs-on: macos-15
     steps:
@@ -34,7 +55,7 @@ jobs:
           if-no-files-found: error
 
   attach:
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     if: github.event_name == 'release' && !cancelled()
     runs-on: ubuntu-latest
     permissions:
@@ -43,6 +64,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - platform: Linux-x64
+            result: ${{ needs.linux.result }}
           - platform: Windows-x64
             result: ${{ needs.windows.result }}
           - platform: macOS-arm64

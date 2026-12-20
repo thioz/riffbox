@@ -6,15 +6,27 @@ Guitar amps are based on Neural Amp Modeler by Steven Atkinson (https://github.c
 
 ## Release packages
 
-Download `Riffbox-<version>-Windows-x64.zip` for Windows or `Riffbox-<version>-macOS-arm64.zip` for Apple Silicon. Each ZIP contains the complete `Riffbox.vst3` bundle, changelog and font license.
+Download the ZIP for your platform from GitHub Releases. Each ZIP contains the complete `Riffbox.vst3` bundle, changelog and font license.
 
-Publishing a GitHub Release builds its tag and attaches each platform's ZIP if that platform passes its tests. The individual packages are also available in the Riffbox-Windows-x64 and Riffbox-macOS-arm64 workflow artifacts.
+Publishing a GitHub Release builds its tag and attaches each platform's ZIP if that platform passes its tests. The workflow artifacts are `Riffbox-Windows-x64`, `Riffbox-macOS-arm64` and `Riffbox-Linux-x64`.
+
+## Linux x86-64
+
+Extract `Riffbox-<version>-Linux-x64.zip` and copy the entire `Riffbox.vst3` directory into `~/.vst3/`. Rescan VST3 plugins in your Linux DAW.
+
+To build from source on Ubuntu 24.04, run these commands from the repository root.
+
+    sudo apt-get update
+    sudo apt-get install -y build-essential clang cmake git ninja-build pkg-config libasound2-dev libfontconfig1-dev libfreetype-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev xvfb xauth
+    CC=clang CXX=clang++ bash build-linux.sh
+
+The script requires CMake 3.24 or newer. It builds the Release VST3, runs the routing and editor tests, checks the module architecture and writes a ZIP to `build/linux-x64/packages/`. It uses Xvfb when no X display is available. Set `CMAKE_BUILD_PARALLEL_LEVEL=1` to reduce memory use on smaller machines.
 
 ## Apple Silicon build
 
 On an Apple Silicon Mac with Xcode, Git and CMake 3.24 or newer, run `bash build-mac.sh`. The script builds the arm64 VST3 for macOS 12 or later, runs the tests, checks the architecture and verifies the ad hoc signature. The ZIP is in `build/mac-arm64/packages`. Extract it and copy the complete Riffbox.vst3 bundle into `~/Library/Audio/Plug-Ins/VST3/`.
 
-GitHub Actions builds separate Apple Silicon and Windows packages. The Mac build has no Developer ID signature or notarization, so macOS may block downloaded copies.
+The Mac build has no Developer ID signature or notarization, so macOS may block downloaded copies.
 
 ## Local Windows build
 

@@ -1,5 +1,9 @@
 ﻿# Riffbox changelog
 
+## 2.1.0
+
+- Added an x86-64 Linux VST3 build and release package.
+
 ## 2.0.0
 
 - Made the NAM and Cabinet IR knobs smaller and replaced the NAM Bass, Mid and Treble sliders with knobs.
